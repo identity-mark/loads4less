@@ -1,0 +1,10 @@
+{
+  "name": "loads4less-office-users-api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Office user management Lambda (admin-only), over Cognito. Not VPC-attached.",
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.600.0"
+  }
+}

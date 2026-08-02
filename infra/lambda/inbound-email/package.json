@@ -1,0 +1,9 @@
+{
+  "name": "l4l-inbound-email",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "mailparser": "^3.7.1"
+  }
+}

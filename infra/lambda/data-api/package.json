@@ -1,0 +1,10 @@
+{
+  "name": "loads4less-office-data-api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Clients/Jobs CRUD Lambda, VPC-attached, talking directly to standard RDS PostgreSQL.",
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

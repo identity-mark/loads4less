@@ -1,0 +1,491 @@
+/* Loads4Less public marketing site — original design, not a copy of any
+   existing site. Warmer/friendlier palette than the internal office
+   console (src/App.jsx's C tokens) on purpose: different audience,
+   different job — this page has to sell, the console has to work. */
+
+:root {
+  --sky: #eaf4fd;
+  --sky-deep: #d6ebfb;
+  --navy: #0a5cb8;
+  --navy-deep: #0a3d7a;
+  --amber: #f5a623;
+  --amber-deep: #d98c0f;
+  --ink: #14213d;
+  --ink-muted: #4a5878;
+  --white: #ffffff;
+  --border: #d9e6f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--ink);
+  background: var(--white);
+  line-height: 1.5;
+}
+
+a {
+  color: inherit;
+}
+
+.wrap {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Header */
+header.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+header.site-header .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+}
+
+header.site-header img.logo {
+  height: 42px;
+  width: auto;
+}
+
+nav.site-nav {
+  display: flex;
+  gap: 28px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+nav.site-nav a {
+  text-decoration: none;
+  color: var(--ink-muted);
+}
+
+nav.site-nav a:hover {
+  color: var(--navy);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 12px 22px;
+  font-weight: 700;
+  font-size: 15px;
+  border: none;
+  cursor: pointer;
+  text-decoration: none;
+  transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn-primary {
+  background: var(--amber);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background: var(--amber-deep);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--navy);
+  border: 1px solid var(--border);
+}
+
+/* Hero */
+section.hero {
+  background: linear-gradient(180deg, var(--sky) 0%, var(--white) 100%);
+  padding: 72px 24px 64px;
+}
+
+section.hero .hero-inner {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 48px;
+  align-items: center;
+}
+
+section.hero h1 {
+  font-size: 42px;
+  line-height: 1.15;
+  margin: 0 0 18px;
+  color: var(--navy-deep);
+}
+
+section.hero p.lead {
+  font-size: 18px;
+  color: var(--ink-muted);
+  margin: 0 0 28px;
+  max-width: 46ch;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.hero-badges {
+  display: flex;
+  gap: 22px;
+  margin-top: 32px;
+  flex-wrap: wrap;
+}
+
+.hero-badge {
+  font-size: 13px;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hero-badge svg {
+  width: 16px;
+  height: 16px;
+  color: var(--navy);
+  flex-shrink: 0;
+}
+
+.hero-card {
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 12px 32px rgba(10, 61, 122, 0.08);
+}
+
+.hero-card .stat {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.hero-card .stat:last-child {
+  border-bottom: none;
+}
+
+.hero-card .stat strong {
+  color: var(--navy-deep);
+}
+
+/* Services */
+section.services {
+  padding: 72px 24px;
+}
+
+section.services h2,
+section.how h2,
+section.quote h2 {
+  font-size: 30px;
+  color: var(--navy-deep);
+  margin: 0 0 10px;
+  text-align: center;
+}
+
+section.services p.section-lead,
+section.how p.section-lead {
+  text-align: center;
+  color: var(--ink-muted);
+  max-width: 56ch;
+  margin: 0 auto 44px;
+}
+
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 20px;
+}
+
+.service-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px;
+  background: var(--white);
+}
+
+.service-card .icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--sky);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+  color: var(--navy);
+}
+
+.service-card h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+
+.service-card p {
+  font-size: 14px;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+/* How it works */
+section.how {
+  background: var(--sky);
+  padding: 72px 24px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+
+.step {
+  background: var(--white);
+  border-radius: 14px;
+  padding: 26px;
+  text-align: center;
+}
+
+.step .num {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  margin: 0 auto 14px;
+}
+
+.step h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+
+.step p {
+  font-size: 14px;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+/* Quote form */
+section.quote {
+  padding: 72px 24px 88px;
+}
+
+form#quote-form {
+  max-width: 760px;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 36px;
+  background: var(--white);
+  box-shadow: 0 12px 32px rgba(10, 61, 122, 0.06);
+}
+
+.form-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--navy);
+  margin: 30px 0 14px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.form-section-title:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.form-section-title .optional {
+  color: var(--ink-muted);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.field-row-3 {
+  grid-template-columns: 0.7fr 1fr 1fr;
+}
+
+.field {
+  margin-bottom: 16px;
+}
+
+.field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+}
+
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  font-size: 14px;
+  font-family: inherit;
+  background: var(--white);
+  color: var(--ink);
+}
+
+.consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  margin: 20px 0;
+  cursor: pointer;
+}
+
+.consent input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.field textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+
+.field input:focus,
+.field textarea:focus {
+  outline: 2px solid var(--navy);
+  outline-offset: 1px;
+}
+
+/* Honeypot — visually hidden, still reachable by simple bots that fill
+   every field blindly (see infra/lambda/data-api/index.mjs createLead) */
+.field.hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+#quote-submit {
+  width: 100%;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+#quote-error {
+  margin-top: 14px;
+  font-size: 14px;
+  text-align: center;
+  color: #c0362c;
+}
+
+.success-panel {
+  max-width: 640px;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 48px 36px;
+  background: var(--white);
+  box-shadow: 0 12px 32px rgba(10, 61, 122, 0.06);
+  text-align: center;
+}
+
+.success-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #e4f3ed;
+  color: #0e7c5d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 20px;
+}
+
+.success-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.success-panel h3 {
+  font-size: 22px;
+  color: var(--navy-deep);
+  margin: 0 0 12px;
+}
+
+.success-panel p {
+  font-size: 15px;
+  color: var(--ink-muted);
+  max-width: 44ch;
+  margin: 0 auto 28px;
+}
+
+/* Footer */
+footer.site-footer {
+  border-top: 1px solid var(--border);
+  padding: 36px 24px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+footer.site-footer .wrap {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 800px) {
+  section.hero .hero-inner {
+    grid-template-columns: 1fr;
+  }
+  .steps {
+    grid-template-columns: 1fr;
+  }
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+  section.hero h1 {
+    font-size: 32px;
+  }
+  nav.site-nav {
+    display: none;
+  }
+}

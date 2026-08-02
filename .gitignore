@@ -1,0 +1,26 @@
+node_modules
+dist
+.env.local
+.env.*.local
+.DS_Store
+
+# Local Claude Code tool state — not project source (launch.json IS
+# committed; it's the dev-server config other sessions/contributors need).
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+
+infra/terraform/.terraform
+infra/terraform/terraform.tfstate
+infra/terraform/terraform.tfstate.backup
+infra/terraform/terraform.tfvars
+infra/terraform/.build
+infra/terraform/tfplan.out
+
+# terraform-bootstrap's state is intentionally local (it creates the S3
+# bucket infra/terraform's state lives in, so it can't live there itself)
+# — .terraform.lock.hcl IS committed for both (pins provider versions),
+# only the state/plan/plugin-cache files are excluded here.
+infra/terraform-bootstrap/.terraform
+infra/terraform-bootstrap/terraform.tfstate
+infra/terraform-bootstrap/terraform.tfstate.backup
+infra/terraform-bootstrap/tfplan.out

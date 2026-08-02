@@ -1,0 +1,10 @@
+{
+  "name": "loads4less-notify-api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Public-site enquiry email notifications (confirmation + office alert) via SES. Not VPC-attached, no DB access.",
+  "dependencies": {
+    "@aws-sdk/client-ses": "^3.600.0"
+  }
+}

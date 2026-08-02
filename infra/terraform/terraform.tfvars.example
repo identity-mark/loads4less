@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars and adjust. Everything here has a sane default
+# in variables.tf — this file only needs to override what's different for
+# your environment.
+
+aws_region  = "eu-west-2"
+environment = "dev"
+project     = "loads4less"
+
+# Update this after the first `terraform apply` once you know the real
+# CloudFront domain (see the `cloudfront_domain_name` output), then
+# `terraform apply` again so the API's CORS policy allows it. Keep
+# localhost in the list for local dev against the deployed API.
+cors_allowed_origins = [
+  "http://localhost:5173",
+  # "https://dxxxxxxxxxxxxx.cloudfront.net",
+]
