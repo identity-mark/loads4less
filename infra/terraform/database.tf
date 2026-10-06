@@ -61,6 +61,11 @@ resource "aws_db_instance" "main" {
 
   manage_master_user_password = true
 
+  # Lets the data-api Lambda authenticate with a short-lived token signed by
+  # its IAM role instead of the master password, which RDS rotates on its
+  # own schedule (see lambda_data.tf / iam.tf).
+  iam_database_authentication_enabled = true
+
   db_subnet_group_name   = aws_db_subnet_group.main.name
   vpc_security_group_ids = [aws_security_group.db.id]
   publicly_accessible    = false
@@ -88,13 +93,12 @@ resource "aws_db_instance" "main" {
 #     reverting removes an entire category of networking complexity.
 #  2. If staying on standard RDS: turn on Multi-AZ (`multi_az = true`) —
 #     right now a single AZ failure takes the database down.
-#  3. The Lambda gets the DB password injected directly as an environment
-#     variable (see lambda_data.tf) instead of fetching it from Secrets
-#     Manager at runtime — done deliberately to avoid needing a Secrets
-#     Manager VPC interface endpoint (~$7/month) purely to stay at zero
-#     added cost for Phase 1. Once cost is less of a constraint, switch to
-#     a runtime Secrets Manager fetch (add the VPC endpoint, or move back
-#     to Aurora + Data API per #1, which sidesteps this entirely).
+#  3. (Resolved) The Lambda no longer holds a DB password at all — it uses
+#     RDS IAM database authentication as the dedicated `l4l_app` user (see
+#     iam.tf and lambda_data.tf), so it needs no Secrets Manager endpoint
+#     and is unaffected by RDS's automatic master-password rotation. The
+#     `l4l_app` user currently holds the master role's privileges; tighten
+#     that to least-privilege grants when convenient.
 #  4. TLS to the DB currently uses `rejectUnauthorized: false` (encrypts
 #     the connection but doesn't verify RDS's certificate). Bundle the
 #     RDS CA bundle and validate properly.

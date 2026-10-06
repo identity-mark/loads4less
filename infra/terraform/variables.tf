@@ -20,6 +20,17 @@ variable "project" {
 # Frontend / CloudFront
 # ---------------------------------------------------------------------------
 
+variable "office_app_domain" {
+  description = <<-EOT
+    Custom domain for the office app (Ops Console), fronted by CloudFront
+    (see cloudfront.tf, office_app_domain.tf). Must be a subdomain, not a
+    bare apex — CloudFront needs a CNAME/ALIAS target, and a bare apex
+    can't CNAME unless the DNS provider specifically supports ALIAS/ANAME.
+  EOT
+  type        = string
+  default     = "app.identity-fabric.com"
+}
+
 variable "cloudfront_price_class" {
   description = <<-EOT
     CloudFront price class. PriceClass_100 = North America + Europe edge
@@ -99,6 +110,19 @@ variable "lambda_log_retention_days" {
   description = "CloudWatch log retention for Lambda + API Gateway logs, kept short to control log storage cost."
   type        = number
   default     = 14
+}
+
+# The "eu." prefix is a cross-region inference profile, not a plain model
+# ID — required for on-demand invocation of newer Anthropic models on
+# Bedrock (confirmed live: calling the bare model ID returns "on-demand
+# throughput isn't supported"). Haiku over Sonnet/Opus by default since
+# this needs to feel instant while the surveyor is standing in front of
+# the customer, not because vision quality was found lacking — bump this
+# if detection accuracy turns out to matter more than speed in practice.
+variable "bedrock_model_id" {
+  description = "Bedrock inference profile ID for the survey-photo vision model (must be an inference profile, not a bare foundation-model ID, for models that require one)."
+  type        = string
+  default     = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
 }
 
 variable "cors_allowed_origins" {

@@ -34,11 +34,26 @@ resource "aws_iam_role_policy_attachment" "data_api_lambda_vpc_access" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }
 
-# No Secrets Manager or rds-data permissions here on purpose: the DB
-# password is injected as a plain env var at deploy time (Terraform reads
-# it once via a data source — see lambda_data.tf) rather than fetched by
-# the Lambda at runtime, specifically so this Lambda doesn't need any
-# internet-reachable AWS API — see database.tf's PRODUCTION TODO #3.
+# No Secrets Manager or rds-data permissions here on purpose: this Lambda
+# has no internet-reachable path to any AWS API. It authenticates to RDS
+# with an IAM database auth token instead — signed locally from this
+# role's own credentials, so no network call is needed — which also means
+# RDS's automatic master-password rotation can't break it. rds-db:connect
+# is scoped to the single `l4l_app` database user.
+data "aws_iam_policy_document" "data_api_lambda_rds_connect" {
+  statement {
+    sid       = "RdsIamConnect"
+    effect    = "Allow"
+    actions   = ["rds-db:connect"]
+    resources = ["arn:aws:rds-db:${var.aws_region}:${data.aws_caller_identity.current.account_id}:dbuser:${aws_db_instance.main.resource_id}/l4l_app"]
+  }
+}
+
+resource "aws_iam_role_policy" "data_api_lambda_rds_connect" {
+  name   = "rds-iam-connect"
+  role   = aws_iam_role.data_api_lambda.id
+  policy = data.aws_iam_policy_document.data_api_lambda_rds_connect.json
+}
 
 # -- users-api: Cognito admin actions on the Office pool only -----------
 

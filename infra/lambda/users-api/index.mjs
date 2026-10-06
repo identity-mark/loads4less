@@ -25,7 +25,7 @@ import {
 const cognito = new CognitoIdentityProviderClient({});
 const { OFFICE_USER_POOL_ID } = process.env;
 
-const OFFICE_ROLES = ["admin", "supervisor", "standard"];
+const OFFICE_ROLES = ["admin", "supervisor", "standard", "surveyor"];
 
 function json(statusCode, body) {
   if (body === null) return { statusCode };

@@ -17,6 +17,7 @@
 // reachable at all" already is the authorization.
 
 import pg from "pg";
+import { Signer } from "@aws-sdk/rds-signer";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,19 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const { DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, INTERNAL_EMAIL_SECRET } = process.env;
+const { DB_HOST, DB_PORT, DB_NAME, DB_USER, AWS_REGION, INTERNAL_EMAIL_SECRET } = process.env;
+
+// RDS IAM database authentication: instead of a stored password (RDS
+// rotates the master one on its own schedule, which used to leave this
+// Lambda holding a stale copy), each new connection presents a short-lived
+// token signed from this Lambda's own IAM role. Signing is local — no
+// network call — so it works without a NAT or VPC endpoint.
+const signer = new Signer({
+  hostname: DB_HOST,
+  port: Number(DB_PORT || 5432),
+  username: DB_USER,
+  region: AWS_REGION,
+});
 
 // Reused across warm invocations of the same execution environment — a
 // fresh TCP+TLS handshake to RDS on every request would be wasteful.
@@ -35,7 +48,7 @@ const pool = new pg.Pool({
   port: Number(DB_PORT || 5432),
   database: DB_NAME,
   user: DB_USER,
-  password: DB_PASSWORD,
+  password: () => signer.getAuthToken(),
   max: 1,
   idleTimeoutMillis: 0,
   // Encrypts the connection. Not validating against RDS's CA bundle here
@@ -294,12 +307,13 @@ async function createJob(clientId, body) {
 async function getJob(jobId) {
   const jobs = await query(`select * from jobs where id = $1`, [jobId]);
   if (jobs.length === 0) return null;
-  const [inventory, events, quoteHistory] = await Promise.all([
+  const [inventory, events, quoteHistory, photos] = await Promise.all([
     query(`select * from job_inventory_items where job_id = $1 order by room`, [jobId]),
     query(`select * from job_events where job_id = $1 order by step`, [jobId]),
     query(`select * from quote_history where job_id = $1 order by version desc`, [jobId]),
+    query(`select * from job_photos where job_id = $1 order by created_at`, [jobId]),
   ]);
-  return { ...jobs[0], inventory, events, quoteHistory };
+  return { ...jobs[0], inventory, events, quoteHistory, photos };
 }
 
 // Whitelisted, individually-typed columns only — never build SQL from
@@ -342,9 +356,12 @@ async function addInventoryItem(jobId, body) {
   if (!body.room || !body.itemName) {
     throw Object.assign(new Error("room and itemName are required"), { statusCode: 400 });
   }
+  const photoUrls = Array.isArray(body.photoUrls)
+    ? body.photoUrls.filter((u) => typeof u === "string" && u).slice(0, 6)
+    : [];
   const rows = await query(
-    `insert into job_inventory_items (job_id, room, item_name, qty, cubic_ft, notes, packing_category)
-     values ($1, $2, $3, $4, $5, $6, $7)
+    `insert into job_inventory_items (job_id, room, item_name, qty, cubic_ft, notes, packing_category, photo_urls)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)
      returning *`,
     [
       jobId,
@@ -354,18 +371,36 @@ async function addInventoryItem(jobId, body) {
       Number.isFinite(body.cubicFt) ? body.cubicFt : 0,
       body.notes ? String(body.notes).trim().slice(0, 500) : null,
       PACKING_CATEGORIES.has(body.packingCategory) ? body.packingCategory : "none",
+      photoUrls,
     ]
   );
   return rows[0];
 }
 
-// Deliberately narrow — qty/cubic_ft/packing_category only. item_name and
-// room aren't editable here: the Survey screen's "wrong item" fix is
-// delete-and-re-add, not a rename, so a mis-detected AI item stays fully
-// traceable back to what the model actually said rather than silently
-// becoming something else.
-const INVENTORY_ITEM_UPDATABLE_COLUMNS = new Set(["qty", "cubic_ft", "packing_category"]);
+// One row per photo, tagged with the room it was taken in — AiRoomScanner
+// calls this with every photoUrl a scan returns (already uploaded to S3 by
+// survey-ai; this just records where each one belongs). Bulk insert since
+// a scan is 1-6 photos landing together, not one at a time.
+async function addJobPhotos(jobId, body) {
+  const room = (body.room || "").trim().slice(0, 200);
+  const urls = Array.isArray(body.urls) ? body.urls.filter((u) => typeof u === "string" && u).slice(0, 6) : [];
+  if (!room || urls.length === 0) {
+    throw Object.assign(new Error("room and at least one url are required"), { statusCode: 400 });
+  }
+  const rows = await query(
+    `insert into job_photos (job_id, room, url)
+     select $1, $2, u from unnest($3::text[]) as u
+     returning *`,
+    [jobId, room, urls]
+  );
+  return rows;
+}
 
+// item_name and room aren't editable here: the Survey screen's "wrong item"
+// fix is delete-and-re-add, not a rename, so a mis-detected AI item stays
+// fully traceable back to what the model actually said rather than
+// silently becoming something else. Everything else settable per item
+// (qty, cubic_ft, packing_category, copied_to_moveman) is handled below.
 async function updateInventoryItem(jobId, itemId, body) {
   const sets = [];
   const params = [];
@@ -380,6 +415,10 @@ async function updateInventoryItem(jobId, itemId, body) {
   if (body.packingCategory !== undefined && PACKING_CATEGORIES.has(body.packingCategory)) {
     params.push(body.packingCategory);
     sets.push(`packing_category = $${params.length}`);
+  }
+  if (body.copiedToMoveman !== undefined) {
+    params.push(Boolean(body.copiedToMoveman));
+    sets.push(`copied_to_moveman = $${params.length}`);
   }
   if (sets.length === 0) {
     const rows = await query(`select * from job_inventory_items where id = $1 and job_id = $2`, [itemId, jobId]);
@@ -842,6 +881,7 @@ export const handler = async (event) => {
     return { migrated: true };
   }
 
+
   const routeKey = event.routeKey ?? `${event.requestContext?.http?.method ?? "GET"} ${event.rawPath ?? "/"}`;
   const params = event.pathParameters ?? {};
 
@@ -900,6 +940,9 @@ export const handler = async (event) => {
 
       case "POST /jobs/{jobId}/quote-history":
         return json(201, await addQuoteHistory(params.jobId, parseBody(event)));
+
+      case "POST /jobs/{jobId}/photos":
+        return json(201, await addJobPhotos(params.jobId, parseBody(event)));
 
       case "POST /public/enquiries":
         return json(201, await createLead(parseBody(event)));

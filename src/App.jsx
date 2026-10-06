@@ -1,11 +1,13 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   Search, Plus, ChevronRight, ChevronLeft, Users, Truck, FileText,
   Receipt, CheckCircle2, MapPin, Clock, AlertTriangle, ArrowLeft,
   Building2, User, Phone, Mail, Calendar, CreditCard, History, Ruler,
   ClipboardList, Boxes, Route, LayoutGrid, LayoutDashboard, Camera, LogOut, Lock,
   UserCog, Trash2, Ban, RotateCcw, Inbox, ChevronDown, MessageSquare,
-  ArrowUpRight, ArrowDownLeft, XCircle, X, Sparkles, PlayCircle, Wand2
+  ArrowUpRight, ArrowDownLeft, XCircle, X, Sparkles, PlayCircle, Wand2, Menu,
+  Copy, GripVertical
 } from "lucide-react";
 import { signIn, signOut, getCurrentSession, completeNewPassword } from "./auth";
 import { api } from "./api";
@@ -102,6 +104,39 @@ const PACKING_CATEGORIES = [
   { value: "fragile", label: "Fragile — special packing", bg: C.rustSoft, fg: C.rust },
 ];
 const PACKING_BY_VALUE = Object.fromEntries(PACKING_CATEGORIES.map((p) => [p.value, p]));
+
+// A tiny standalone copy-to-clipboard icon button — one per MoveMan field
+// rather than one button per item. MoveMan is several separate boxes
+// (description, packaging, qty, cubic ft), not one text field, so a single
+// combined string just meant Adam had to manually split it apart again
+// before pasting. Each button copies exactly the one value it sits next
+// to, and flashes its own checkmark independently of the others.
+function FieldCopyButton({ value, title }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleClick = async (e) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(String(value));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      // Clipboard access denied/unavailable — nothing useful to recover
+      // into here, the button just silently doesn't flash.
+    }
+  };
+
+  return (
+    <button
+      onClick={handleClick}
+      title={title}
+      className="shrink-0 inline-flex items-center justify-center rounded"
+      style={{ width: 18, height: 18, color: copied ? C.teal : C.navySoft, background: copied ? C.tealSoft : "transparent" }}
+    >
+      {copied ? <CheckCircle2 size={12} /> : <Copy size={12} />}
+    </button>
+  );
+}
 
 // A warm, on-brand opening reply, not a generic autoresponder — this is
 // the part that's genuinely AI-drafted in the real Phase-1 design (see the
@@ -366,7 +401,7 @@ function StageTracker({ current, size = "lg" }) {
   );
 }
 
-function Card({ children, className = "", style = {} }) {
+function Card({ children, className = "", style = {}, onClick }) {
   return (
     <div
       className={`rounded-lg ${className}`}
@@ -374,8 +409,10 @@ function Card({ children, className = "", style = {} }) {
         background: C.surface,
         border: `1px solid ${C.border}`,
         boxShadow: "0 1px 2px rgba(23,27,35,0.04)",
+        cursor: onClick ? "pointer" : undefined,
         ...style,
       }}
+      onClick={onClick}
     >
       {children}
     </div>
@@ -425,10 +462,155 @@ function Field({ label, value, onChange, placeholder, icon: Icon, type = "text" 
   );
 }
 
+// Locks background scroll while a full-screen modal (PhotoLightbox,
+// CameraCaptureModal) is open. Without this, a touch-scroll gesture aimed
+// at the modal can instead scroll the page underneath it — on some mobile
+// browsers that visibly drags the whole layout out from under a `fixed`
+// overlay, which is exactly what made the lightbox's own close/nav
+// buttons hard to reach without scrolling first. Restores whatever the
+// previous value actually was, not a hard-coded "", so this stays correct
+// even if something else also touched body overflow.
+function useBodyScrollLock() {
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
+}
+
+// Full-screen in-app photo viewer — every photo click in this app opens
+// this instead of a raw <a target="_blank">, which dumps the visitor onto
+// a bare browser image page with no way back except the OS/browser back
+// button. Swipe (touch), arrow keys, and on-screen prev/next all move
+// between `urls`; Escape, the X, or tapping the backdrop close it back to
+// whatever list was showing beneath.
+//
+// Rendered through a portal straight into document.body — not inline
+// where it's used in the tree. A `fixed` element normally positions
+// against the viewport, but ANY ancestor with a `transform`, `filter`,
+// `perspective`, or `will-change` set quietly changes that to "positions
+// against that ancestor instead", which is indistinguishable from a
+// completely broken layout until you're the one holding the phone. The
+// portal sidesteps the question entirely rather than requiring every
+// future ancestor of a room card to stay free of those properties forever.
+function PhotoLightbox({ urls, index, onClose, onNavigate }) {
+  const touchStartX = useRef(null);
+  useBodyScrollLock();
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft" && urls.length > 1) onNavigate((index - 1 + urls.length) % urls.length);
+      else if (e.key === "ArrowRight" && urls.length > 1) onNavigate((index + 1) % urls.length);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [index, urls.length, onClose, onNavigate]);
+
+  const handleTouchStart = (e) => {
+    touchStartX.current = e.touches[0].clientX;
+  };
+  const handleTouchEnd = (e) => {
+    if (touchStartX.current == null || urls.length <= 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartX.current;
+    touchStartX.current = null;
+    if (Math.abs(dx) < 40) return;
+    onNavigate(dx > 0 ? (index - 1 + urls.length) % urls.length : (index + 1) % urls.length);
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 flex items-center justify-center"
+      style={{
+        background: "rgba(10,12,16,0.6)",
+        backdropFilter: "blur(16px)",
+        WebkitBackdropFilter: "blur(16px)",
+        zIndex: 100,
+        // dvh, not the 100% a bare "fixed inset-0" otherwise relies on —
+        // same largest-possible-viewport problem as the image below, but
+        // for the overlay itself: without this the whole modal (including
+        // the close/nav buttons pinned to its edges) could render taller
+        // than the real visible area on Android Chrome, pushing those
+        // buttons below the fold with no way to reach them.
+        height: "100dvh",
+        width: "100dvw",
+      }}
+      onClick={onClose}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
+      <button
+        onClick={(e) => { e.stopPropagation(); onClose(); }}
+        className="absolute top-4 right-4 w-9 h-9 rounded-full flex items-center justify-center"
+        style={{ background: "rgba(255,255,255,0.12)", color: "#fff" }}
+        aria-label="Close"
+      >
+        <X size={20} />
+      </button>
+      {urls.length > 1 && (
+        <>
+          <button
+            onClick={(e) => { e.stopPropagation(); onNavigate((index - 1 + urls.length) % urls.length); }}
+            className="absolute left-2 sm:left-4 w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+            style={{ background: "rgba(255,255,255,0.12)", color: "#fff" }}
+            aria-label="Previous photo"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); onNavigate((index + 1) % urls.length); }}
+            className="absolute right-2 sm:right-4 w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+            style={{ background: "rgba(255,255,255,0.12)", color: "#fff" }}
+            aria-label="Next photo"
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+      <img
+        src={urls[index]}
+        alt=""
+        onClick={(e) => e.stopPropagation()}
+        className="rounded-lg select-none"
+        // dvh/dvw, not vh/vw — on Android Chrome (and mobile Safari) a
+        // plain vh is measured against the LARGEST possible viewport (as
+        // if the address bar were hidden), not what's actually visible
+        // right now. Sizing the image against that oversized reference
+        // let it render taller than the real, currently-visible
+        // viewport with no way to scroll to the cut-off part — dvh
+        // tracks the actual visible viewport instead, avoiding that.
+        // Capped further below the overlay's own 100dvh so the image
+        // never touches the top/bottom buttons even on short screens.
+        style={{ maxWidth: "90dvw", maxHeight: "78dvh", objectFit: "contain" }}
+      />
+      {urls.length > 1 && (
+        <div
+          className="absolute bottom-5 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold"
+          style={{ background: "rgba(255,255,255,0.12)", color: "#fff" }}
+        >
+          {index + 1} / {urls.length}
+        </div>
+      )}
+    </div>,
+    document.body
+  );
+}
+
+// Small hook shared by every photo-thumbnail component below — owns which
+// index (if any) is open in the PhotoLightbox, so each caller just needs
+// `{lightbox}` in its JSX and `open(i)` on each thumbnail's onClick.
+function usePhotoLightbox() {
+  const [index, setIndex] = useState(null);
+  return { index, open: setIndex, close: () => setIndex(null), navigate: setIndex };
+}
+
 // Shared by SurveyView and QuoteView — same job.photoUrls, same "nothing
 // yet" placeholder either way, so it's one component rather than each
 // screen growing its own copy of the empty-state grid.
 function PhotoGrid({ urls, emptyLabel }) {
+  const lb = usePhotoLightbox();
   if (!urls || urls.length === 0) {
     return (
       <div>
@@ -446,18 +628,46 @@ function PhotoGrid({ urls, emptyLabel }) {
   return (
     <div className="grid grid-cols-3 gap-2">
       {urls.map((url, i) => (
-        <a
+        <button
           key={url}
-          href={url}
-          target="_blank"
-          rel="noreferrer"
+          onClick={() => lb.open(i)}
           className="aspect-square rounded-lg overflow-hidden block"
           style={{ background: C.navyFaint }}
-          title="Open full size"
+          title="Open photo"
         >
           <img src={url} alt={`Photo ${i + 1}`} className="w-full h-full object-cover" />
-        </a>
+        </button>
       ))}
+      {lb.index !== null && <PhotoLightbox urls={urls} index={lb.index} onClose={lb.close} onNavigate={lb.navigate} />}
+    </div>
+  );
+}
+
+// Compact thumbnail row for a single room's photos (job_photos, room-
+// tagged — see normalizeJob) — embedded inside that room's own card in
+// SurveyView/SurveyorSurveyView, not a full PhotoGrid-style panel, since
+// this sits alongside the item list and AI scanner rather than owning a
+// whole card of its own. Renders nothing when the room has no photos yet
+// rather than an empty-state placeholder — the "Take photo"/"Upload
+// photos" buttons right below already make the affordance obvious.
+function RoomPhotoStrip({ photos }) {
+  const lb = usePhotoLightbox();
+  if (!photos || photos.length === 0) return null;
+  const urls = photos.map((p) => p.url);
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap mt-3">
+      {photos.map((p, i) => (
+        <button
+          key={p.id || p.url}
+          onClick={() => lb.open(i)}
+          className="w-12 h-12 rounded-md overflow-hidden block shrink-0"
+          style={{ background: C.navyFaint, border: `1px solid ${C.border}` }}
+          title="Open photo"
+        >
+          <img src={p.url} alt="" className="w-full h-full object-cover" />
+        </button>
+      ))}
+      {lb.index !== null && <PhotoLightbox urls={urls} index={lb.index} onClose={lb.close} onNavigate={lb.navigate} />}
     </div>
   );
 }
@@ -566,59 +776,123 @@ function LoginView({ onSignedIn }) {
 /* ---------------------------------------------------------------
    SHELL: sidebar + topbar + breadcrumb
 ---------------------------------------------------------------- */
-function Sidebar({ view, userEmail, isAdmin, onNavigate, onSignOut }) {
-  const items = [
-    { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, route: { view: "dashboard" } },
-    { key: "clients", label: "Clients", icon: Users, route: { view: "clients" } },
-    { key: "enquiries", label: "Enquiries", icon: Inbox, route: { view: "enquiries" } },
-    { key: "schedule", label: "Diary", icon: Calendar, route: { view: "schedule" } },
-    { key: "reports", label: "Reports", icon: LayoutGrid },
-    ...(isAdmin ? [{ key: "admin", label: "Admin", icon: UserCog, route: { view: "admin" } }] : []),
-  ];
-  // "clients" is also the active nav item for its sub-views (a client's
-  // own detail/new-client/new-job/job screens), which don't have their
-  // own sidebar entries — everything else maps one-to-one.
+// Renders as a fixed 240px rail on desktop (md+) and a top bar + slide-in
+// drawer on narrower screens — the survey feature (see SurveyorSurveyView)
+// is meant to be used one-handed on a phone/tablet in a customer's home,
+// where a permanently-docked 240px column would eat most of the viewport.
+function Sidebar({ view, userEmail, isAdmin, surveyorOnly, onNavigate, onSignOut }) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // A surveyor's whole world is the Surveys list (+ starting/continuing a
+  // survey from it) — no Dashboard/Clients/Diary/Admin, since those expose
+  // the full client book and financials this role isn't meant to see.
+  const items = surveyorOnly
+    ? [{ key: "surveyorHome", label: "Surveys", icon: ClipboardList, route: { view: "surveyorHome" } }]
+    : [
+        { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, route: { view: "dashboard" } },
+        { key: "clients", label: "Clients", icon: Users, route: { view: "clients" } },
+        { key: "enquiries", label: "Enquiries", icon: Inbox, route: { view: "enquiries" } },
+        { key: "schedule", label: "Diary", icon: Calendar, route: { view: "schedule" } },
+        { key: "reports", label: "Reports", icon: LayoutGrid },
+        ...(isAdmin ? [{ key: "admin", label: "Admin", icon: UserCog, route: { view: "admin" } }] : []),
+      ];
+  // Sub-views with no sidebar entry of their own map back onto whichever
+  // top-level item they were reached from, so that item still reads active.
   const clientSubViews = ["client", "newClient", "newJob", "job"];
-  return (
-    <div className="w-60 shrink-0 min-h-screen flex flex-col" style={{ background: C.surface, borderRight: `1px solid ${C.border}` }}>
-      <div className="px-5 py-6">
-        <img src={logo} alt="Loads4Less" className="h-8 w-auto" />
-        <div className="font-mono text-[9px] tracking-wider mt-2" style={{ color: C.inkFaint }}>OPS CONSOLE</div>
-      </div>
-      <div className="mt-2 flex-1 px-3 space-y-0.5">
-        {items.map((it) => {
-          const isActive = view === it.key || (it.key === "clients" && clientSubViews.includes(view));
-          return (
-            <div
-              key={it.key}
-              onClick={() => it.route && onNavigate(it.route)}
-              className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium ${it.route ? "cursor-pointer" : "cursor-default"}`}
-              style={{
-                background: isActive ? C.navyFaint : "transparent",
-                color: isActive ? C.navy : C.inkMuted,
-              }}
-            >
-              <it.icon size={16} />
-              {it.label}
-            </div>
-          );
-        })}
-      </div>
-      <div className="px-5 py-4 border-t flex items-center justify-between gap-2" style={{ borderColor: C.border }}>
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: C.navyFaint, color: C.navy }}>
-            {(userEmail || "?").slice(0, 2).toUpperCase()}
+  const surveyorSubViews = ["surveyorNew", "surveyorSurvey"];
+  const isItemActive = (key) =>
+    view === key ||
+    (key === "clients" && clientSubViews.includes(view)) ||
+    (key === "surveyorHome" && surveyorSubViews.includes(view));
+
+  const navigate = (route) => {
+    setMobileOpen(false);
+    onNavigate(route);
+  };
+
+  const navList = (
+    <div className="mt-2 flex-1 px-3 space-y-0.5">
+      {items.map((it) => {
+        const isActive = isItemActive(it.key);
+        return (
+          <div
+            key={it.key}
+            onClick={() => it.route && navigate(it.route)}
+            className={`flex items-center gap-2.5 px-3 py-2.5 rounded-md text-sm font-medium ${it.route ? "cursor-pointer" : "cursor-default"}`}
+            style={{
+              background: isActive ? C.navyFaint : "transparent",
+              color: isActive ? C.navy : C.inkMuted,
+            }}
+          >
+            <it.icon size={16} />
+            {it.label}
           </div>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold truncate" style={{ color: C.ink }}>{userEmail}</div>
-            <div className="text-[11px]" style={{ color: C.inkFaint }}>Office staff</div>
-          </div>
+        );
+      })}
+    </div>
+  );
+
+  const userFooter = (
+    <div className="px-5 py-4 border-t flex items-center justify-between gap-2" style={{ borderColor: C.border }}>
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: C.navyFaint, color: C.navy }}>
+          {(userEmail || "?").slice(0, 2).toUpperCase()}
         </div>
-        <button onClick={onSignOut} title="Sign out" className="shrink-0" style={{ color: C.inkFaint }}>
-          <LogOut size={15} />
+        <div className="min-w-0">
+          <div className="text-xs font-semibold truncate" style={{ color: C.ink }}>{userEmail}</div>
+          <div className="text-[11px]" style={{ color: C.inkFaint }}>{surveyorOnly ? "Surveyor" : "Office staff"}</div>
+        </div>
+      </div>
+      <button onClick={onSignOut} title="Sign out" className="shrink-0" style={{ color: C.inkFaint }}>
+        <LogOut size={15} />
+      </button>
+    </div>
+  );
+
+  // The permanent rail makes sense for office staff — half a dozen nav
+  // items, used on a desktop screen with room to spare. A surveyor has
+  // exactly one ("Surveys"), and uses this on a phone or tablet where
+  // every pixel of width matters for the room-tabs/photo UI — so that
+  // role gets the compact top-bar-plus-drawer treatment unconditionally,
+  // not just below the md breakpoint like everyone else.
+  const compactNav = surveyorOnly;
+
+  return (
+    <>
+      {/* Compact top bar — always for a surveyor, md:hidden (mobile/tablet-portrait) otherwise */}
+      <div className={`${compactNav ? "flex" : "md:hidden flex"} w-full items-center justify-between px-4 py-3`} style={{ background: C.surface, borderBottom: `1px solid ${C.border}` }}>
+        <img src={logo} alt="Loads4Less" className="h-7 w-auto" />
+        <button onClick={() => setMobileOpen(true)} style={{ color: C.ink }} aria-label="Open menu">
+          <Menu size={22} />
         </button>
       </div>
-    </div>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 flex">
+          <div className="w-64 max-w-[80vw] flex flex-col" style={{ background: C.surface }}>
+            <div className="px-5 py-6 flex items-center justify-between">
+              <img src={logo} alt="Loads4Less" className="h-8 w-auto" />
+              <button onClick={() => setMobileOpen(false)} style={{ color: C.inkFaint }} aria-label="Close menu">
+                <X size={20} />
+              </button>
+            </div>
+            {navList}
+            {userFooter}
+          </div>
+          <div className="flex-1" style={{ background: "rgba(23,27,35,0.4)" }} onClick={() => setMobileOpen(false)} />
+        </div>
+      )}
+
+      {/* Full rail — hidden entirely for a surveyor, md:flex (desktop/tablet-landscape) otherwise */}
+      <div className={`${compactNav ? "hidden" : "hidden md:flex"} w-60 shrink-0 min-h-screen flex-col`} style={{ background: C.surface, borderRight: `1px solid ${C.border}` }}>
+        <div className="px-5 py-6">
+          <img src={logo} alt="Loads4Less" className="h-8 w-auto" />
+          <div className="font-mono text-[9px] tracking-wider mt-2" style={{ color: C.inkFaint }}>OPS CONSOLE</div>
+        </div>
+        {navList}
+        {userFooter}
+      </div>
+    </>
   );
 }
 
@@ -2018,7 +2292,7 @@ function AddItemForm({ onAdd, onCancel }) {
 // requiring a delete-and-re-add. item_name/room stay fixed (see
 // updateInventoryItem in data-api): if the name's wrong, remove it and add
 // the right one instead of silently relabelling what the survey captured.
-function InventoryItemRow({ item, onUpdate, onDelete }) {
+function InventoryItemRow({ item, onUpdate, onDelete, copyMode, alsoInPhotos }) {
   const [cuftDraft, setCuftDraft] = useState(String(item.cubic_ft));
 
   useEffect(() => {
@@ -2034,30 +2308,65 @@ function InventoryItemRow({ item, onUpdate, onDelete }) {
     }
   };
 
+  // Native HTML5 drag-and-drop — Adam surveys on a Windows tablet (see
+  // CameraCaptureModal), and Chromium on Windows translates touch/pen drag
+  // gestures into real dragstart/drop events, unlike iOS Safari which never
+  // fires them for touch at all. Only draggable in copy mode so the rest of
+  // the survey (scrolling room-to-room, tapping into the qty input) isn't
+  // fighting drag gesture detection the rest of the time.
+  const handleDragStart = (e) => {
+    e.dataTransfer.setData("text/plain", item.id);
+    e.dataTransfer.effectAllowed = "move";
+  };
+
   const packing = PACKING_BY_VALUE[item.packing_category] || PACKING_BY_VALUE.none;
 
   return (
-    <div className="py-2" style={{ borderBottom: `1px solid ${C.border}` }}>
-      <div className="flex items-center justify-between text-[13px]">
-        <span style={{ color: C.ink }}>{item.item_name}</span>
+    <div
+      className="py-2"
+      style={{ borderBottom: `1px solid ${C.border}` }}
+      draggable={copyMode}
+      onDragStart={copyMode ? handleDragStart : undefined}
+    >
+      <div className="flex items-center gap-1.5 text-[13px]">
+        {copyMode && <GripVertical size={13} className="shrink-0 cursor-grab" style={{ color: C.inkFaint }} />}
+        <span className="flex-1 min-w-0" style={{ color: C.ink }}>{item.item_name}</span>
+        {copyMode && <FieldCopyButton value={item.item_name} title="Copy description" />}
+        {alsoInPhotos && alsoInPhotos.length > 0 && (
+          <span
+            className="shrink-0 text-[10px] font-mono"
+            style={{ color: C.inkFaint }}
+            title={`Also visible in Photo ${alsoInPhotos.join(", ")}`}
+          >
+            also Photo {alsoInPhotos.join(", ")}
+          </span>
+        )}
         <button onClick={() => onDelete(item.id)} title="Remove item" style={{ color: C.inkFaint }}>
           <Trash2 size={13} />
         </button>
       </div>
-      <div className="flex items-center justify-between gap-2 mt-1.5">
-        <select
-          value={item.packing_category}
-          onChange={(e) => onUpdate(item.id, { packingCategory: e.target.value })}
-          title="Packing category"
-          className="text-[11px] font-mono font-semibold rounded px-1.5 py-0.5 outline-none"
-          style={{ background: packing.bg, color: packing.fg, border: "none" }}
-        >
-          {PACKING_CATEGORIES.map((p) => (
-            <option key={p.value} value={p.value}>{p.label}</option>
-          ))}
-        </select>
+      {/* Stacked below md (same breakpoint the rest of the app treats as
+         the phone/tablet line) — side by side, the packing select and the
+         qty/cuft group together routinely ran wider than a phone screen,
+         forcing a horizontal scroll just to reach the total. */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 mt-1.5">
+        <div className="flex items-center gap-1 self-start">
+          <select
+            value={item.packing_category}
+            onChange={(e) => onUpdate(item.id, { packingCategory: e.target.value })}
+            title="Packing category"
+            className="text-[11px] font-mono font-semibold rounded px-1.5 py-0.5 outline-none"
+            style={{ background: packing.bg, color: packing.fg, border: "none" }}
+          >
+            {PACKING_CATEGORIES.map((p) => (
+              <option key={p.value} value={p.value}>{p.label}</option>
+            ))}
+          </select>
+          {copyMode && <FieldCopyButton value={packing.label} title="Copy packaging type" />}
+        </div>
         <div className="flex items-center gap-1.5 font-mono text-[12px] shrink-0" style={{ color: C.inkMuted }}>
           <span>× {item.qty}</span>
+          {copyMode && <FieldCopyButton value={item.qty} title="Copy quantity" />}
           <input
             type="number"
             min="0"
@@ -2069,6 +2378,7 @@ function InventoryItemRow({ item, onUpdate, onDelete }) {
             className="w-14 text-right rounded px-1 py-0.5 outline-none"
             style={{ border: `1px solid ${C.border}`, color: C.ink }}
           />
+          {copyMode && <FieldCopyButton value={cuftDraft} title="Copy cubic ft" />}
           <span>ft³ = <span className="font-semibold" style={{ color: C.ink }}>{(item.cubic_ft * item.qty).toLocaleString()}</span></span>
         </div>
       </div>
@@ -2076,16 +2386,623 @@ function InventoryItemRow({ item, onUpdate, onDelete }) {
   );
 }
 
-function SurveyView({ job, setScreen, onAddInventoryItem, onUpdateInventoryItem, onDeleteInventoryItem, onUpdateJobField }) {
+// A room's item list, either flat or grouped by which photo each item was
+// actually detected in (item.photo_urls, set from Bedrock's photo_indices
+// — see survey-ai/index.mjs and AiRoomScanner's scanFiles). Its own
+// component rather than inlined in the room .map() above it, so each
+// room card gets its own independent PhotoLightbox/usePhotoLightbox
+// instance — the same way any other list-rendered component owns its own
+// hook state.
+function RoomItemsList({ items, roomPhotos, groupByPhoto, onUpdate, onDelete, copyMode }) {
+  const lb = usePhotoLightbox();
+  // Once an item is dragged into the "Copied to MoveMan" panel it's
+  // tracked there instead of here — showing it in both places at once is
+  // exactly the kind of duplicate-looking clutter this list exists to
+  // avoid. Dragging it back out of the panel clears copied_to_moveman and
+  // it reappears in this list on the next render.
+  const visibleItems = items.filter((it) => !it.copied_to_moveman);
+  if (items.length === 0) return null;
+  if (visibleItems.length === 0) {
+    return (
+      <p className="text-[13px] py-2" style={{ color: C.inkFaint }}>
+        Every item in this room has been copied to MoveMan.
+      </p>
+    );
+  }
+
+  if (!groupByPhoto) {
+    return (
+      <div className="space-y-1">
+        {visibleItems.map((it) => (
+          <InventoryItemRow key={it.id} item={it} onUpdate={onUpdate} onDelete={onDelete} copyMode={copyMode} />
+        ))}
+      </div>
+    );
+  }
+
+  // Union of job_photos for this room and any photo_urls an item points
+  // to that aren't in that list — defensive against the two ever
+  // desyncing (they're written together by the same accept step today,
+  // but nothing enforces that at the data layer), rather than an item
+  // silently vanishing from both the group it belongs in and the
+  // "added without a photo" bucket if that ever happens.
+  const knownUrls = new Set(roomPhotos.map((p) => p.url));
+  const extraUrls = [...new Set(visibleItems.flatMap((it) => it.photo_urls || []).filter((u) => !knownUrls.has(u)))];
+  const effectivePhotos = [...roomPhotos, ...extraUrls.map((url) => ({ url }))];
+  const photoUrls = effectivePhotos.map((p) => p.url);
+  const photoNumberOf = (url) => effectivePhotos.findIndex((p) => p.url === url) + 1;
+
+  // An item confirmed by more than one photo used to render once PER
+  // photo it appeared in — the same name in two or three boxes at once,
+  // which reads as separate physical items rather than one item seen from
+  // several angles. Each item now renders exactly once, under the
+  // lowest-numbered photo it's attributed to (`assigned` tracks that
+  // across the ordered .map below); InventoryItemRow gets the rest of its
+  // photo numbers to show as a small "also in Photo N" note instead.
+  const assigned = new Set();
+  const groups = effectivePhotos
+    .map((photo, i) => ({
+      photo,
+      index: i,
+      items: visibleItems.filter((it) => {
+        if (!(it.photo_urls || []).includes(photo.url) || assigned.has(it.id)) return false;
+        assigned.add(it.id);
+        return true;
+      }),
+    }))
+    .filter((g) => g.items.length > 0);
+  const unattributed = visibleItems.filter((it) => !(it.photo_urls || []).length);
+
+  return (
+    <div className="space-y-2.5">
+      {/* Each group is its own coloured box, not just a thumbnail floating
+         next to some rows — with many items an unboxed layout made it
+         genuinely hard to tell where one photo's items ended and the next
+         one's began. The PHOTO N label is redundant with the box for a
+         single group, but ties directly back to the lightbox's own
+         "N / total" counter once there's more than one. */}
+      {groups.map((g, i) => (
+        <div key={g.photo.id || g.photo.url} className="flex gap-3 p-2.5 rounded-lg" style={{ background: C.tealSoft }}>
+          <div className="shrink-0 flex flex-col items-center gap-1">
+            <button
+              onClick={() => lb.open(g.index)}
+              className="w-16 h-16 rounded-md overflow-hidden block"
+              style={{ background: C.navyFaint, border: `1px solid ${C.border}` }}
+              title="Open photo"
+            >
+              <img src={g.photo.url} alt="" className="w-full h-full object-cover" />
+            </button>
+            <span className="text-[10px] font-mono font-semibold tracking-wide" style={{ color: C.teal }}>PHOTO {i + 1}</span>
+          </div>
+          <div className="flex-1 min-w-0 space-y-1 pt-0.5">
+            {g.items.map((it) => {
+              const otherPhotos = (it.photo_urls || []).map(photoNumberOf).filter((n) => n > 0 && n !== i + 1);
+              return (
+                <InventoryItemRow
+                  key={it.id}
+                  item={it}
+                  onUpdate={onUpdate}
+                  onDelete={onDelete}
+                  copyMode={copyMode}
+                  alsoInPhotos={otherPhotos}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      {/* Always shown when non-empty, even with zero photo groups above —
+         a room whose items were all added by hand (or scanned before this
+         table existed) would otherwise render identically to "All items"
+         with nothing explaining why nothing's grouped, which just looks
+         like the toggle silently doing nothing. */}
+      {unattributed.length > 0 && (
+        <div className="p-2.5 rounded-lg" style={{ background: C.surfaceSunk }}>
+          <div className="text-[11px] font-mono font-semibold tracking-wide mb-1.5" style={{ color: C.inkFaint }}>
+            NO PHOTO ATTACHED
+          </div>
+          <div className="space-y-1">
+            {unattributed.map((it) => (
+              <InventoryItemRow key={it.id} item={it} onUpdate={onUpdate} onDelete={onDelete} copyMode={copyMode} />
+            ))}
+          </div>
+        </div>
+      )}
+      {lb.index !== null && <PhotoLightbox urls={photoUrls} index={lb.index} onClose={lb.close} onNavigate={lb.navigate} />}
+    </div>
+  );
+}
+
+// Small segmented toggle shared by SurveyView/SurveyorSurveyView — one
+// piece of view state controls every room's card at once, rather than a
+// per-room toggle, since "how do I want to read items right now" is a
+// reading-mode preference, not something that naturally varies room to
+// room within the same walkthrough.
+function ItemsByPhotoToggle({ groupByPhoto, onChange }) {
+  return (
+    <div className="inline-flex rounded-lg p-0.5" style={{ background: C.surfaceSunk }}>
+      {[
+        { value: false, label: "All items" },
+        { value: true, label: "By photo" },
+      ].map((opt) => (
+        <button
+          key={opt.label}
+          onClick={() => onChange(opt.value)}
+          className="px-2.5 py-1 rounded-md text-[12px] font-semibold"
+          style={{
+            background: groupByPhoto === opt.value ? C.surface : "transparent",
+            color: groupByPhoto === opt.value ? C.ink : C.inkFaint,
+            boxShadow: groupByPhoto === opt.value ? "0 1px 2px rgba(23,27,35,0.08)" : "none",
+          }}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Turns on the MoveMan copy workflow across every room card: each item
+// grows a "Copy" button and drag handle, and the panel that tracks what's
+// already gone across appears (desktop/tablet only — see MoveManPanel).
+// Off by default so the room cards stay as uncluttered as before for
+// anyone not mid-copy.
+function MoveManModeToggle({ copyMode, onChange, copiedCount }) {
+  return (
+    <button
+      onClick={() => onChange(!copyMode)}
+      className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold"
+      style={{
+        background: copyMode ? C.navy : C.surfaceSunk,
+        color: copyMode ? "#fff" : C.inkFaint,
+      }}
+    >
+      <Copy size={13} />
+      Copy to MoveMan
+      {copiedCount > 0 && (
+        <span
+          className="rounded-full px-1.5 text-[10px] font-mono font-semibold"
+          style={{ background: copyMode ? "rgba(255,255,255,0.22)" : C.navyFaint, color: copyMode ? "#fff" : C.navySoft }}
+        >
+          {copiedCount}
+        </span>
+      )}
+    </button>
+  );
+}
+
+// Desktop/tablet-only sidebar (see the md:hidden wrapper in
+// SurveyorSurveyView — drag-and-drop on a phone-sized list is fiddly, and
+// there isn't room for a second column anyway). Items land here by being
+// dragged in from any room's card once Adam has copied their text into
+// MoveMan, purely as a manual "where was I" checklist — there's no
+// MoveMan API yet, so nothing here talks to MoveMan itself. Persisted via
+// item.copied_to_moveman (not local state) so the checklist survives a
+// lost connection, a refresh, or Adam picking the survey back up tomorrow.
+function MoveManPanel({ items, onDrop, onRemove }) {
+  const [dragOver, setDragOver] = useState(false);
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragOver(false);
+    const itemId = e.dataTransfer.getData("text/plain");
+    if (itemId) onDrop(itemId);
+  };
+
+  return (
+    <aside className="hidden md:block md:w-72 md:shrink-0 md:sticky md:top-4">
+      <Card className="p-4">
+        <div className="flex items-center gap-1.5 mb-1">
+          <Copy size={14} style={{ color: C.navySoft }} />
+          <h2 className="text-[13px] font-bold" style={{ color: C.ink }}>Copied to MoveMan</h2>
+        </div>
+        <p className="text-[11px] mb-3" style={{ color: C.inkFaint }}>
+          Drag an item here once you've pasted it into MoveMan.
+        </p>
+        <div
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+          className="rounded-lg p-2 min-h-[120px]"
+          style={{
+            background: dragOver ? C.tealSoft : C.surfaceSunk,
+            border: `1.5px dashed ${dragOver ? C.teal : C.border}`,
+          }}
+        >
+          {items.length === 0 ? (
+            <p className="text-[11px] text-center py-6" style={{ color: C.inkFaint }}>Nothing copied yet</p>
+          ) : (
+            <div className="space-y-1.5">
+              {items.map((it) => (
+                <div
+                  key={it.id}
+                  className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px]"
+                  style={{ background: C.surface, border: `1px solid ${C.border}` }}
+                >
+                  <CheckCircle2 size={12} className="shrink-0" style={{ color: C.teal }} />
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate font-semibold" style={{ color: C.ink }}>{it.item_name}</div>
+                    <div className="truncate" style={{ color: C.inkFaint }}>{it.room}</div>
+                  </div>
+                  <button onClick={() => onRemove(it.id)} title="Move back out" className="shrink-0" style={{ color: C.inkFaint }}>
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+    </aside>
+  );
+}
+
+// Phone camera photos routinely run 3-10MB — resized client-side before it
+// ever leaves the browser, both to keep the upload fast on a mobile
+// connection standing in someone's living room, and because the Lambda
+// caps accepted photos at 5MB. Canvas-based rather than a library: this is
+// the only place in the app that needs it.
+// Defaults tuned for AiRoomScanner sending up to MAX_SCAN_PHOTOS photos in
+// one request — API Gateway's HTTP API has a fixed 10MB request body cap
+// with no way to raise it, so keeping each resized photo well under 1MB
+// (before base64's ~33% inflation) leaves real headroom even at 6 photos,
+// where the older single-photo defaults (1400px/0.75) could occasionally
+// have pushed a full batch close to that ceiling.
+function resizeImageFile(file, maxDim = 1200, quality = 0.7) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read the photo"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Could not read the photo"));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > height && width > maxDim) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else if (height >= width && height > maxDim) {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        resolve({ base64: dataUrl.split(",")[1], contentType: "image/jpeg" });
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+const MAX_SCAN_PHOTOS = 6;
+
+// Real in-app camera capture — NOT the HTML `capture` attribute on an
+// `<input type="file">`. That attribute is a mobile-OS-only convention:
+// Android/iOS browsers use it to jump straight into the camera app, but
+// desktop browser engines never implemented it, including Edge/Chrome on
+// Windows — a Windows tablet is running a desktop engine regardless of
+// having a touchscreen and a camera, so `capture="environment"` there
+// silently does nothing and the OS just shows its normal file browser.
+// getUserMedia has none of that ambiguity: it's a real camera stream,
+// same API, same behaviour, on every platform that has a camera at all.
+function CameraCaptureModal({ onCapture, onClose }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  useBodyScrollLock();
+
+  useEffect(() => {
+    let cancelled = false;
+    navigator.mediaDevices
+      ?.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+        setReady(true);
+      })
+      .catch((err) => setError(err.message || "Could not access the camera"));
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const handleCapture = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        onCapture(new File([blob], `photo-${Date.now()}.jpg`, { type: "image/jpeg" }));
+      },
+      "image/jpeg",
+      0.9
+    );
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 flex flex-col items-center justify-center"
+      style={{ background: "rgba(10,12,16,0.96)", zIndex: 100, height: "100dvh", width: "100dvw" }}
+    >
+      <button
+        onClick={onClose}
+        className="absolute top-4 right-4 w-9 h-9 rounded-full flex items-center justify-center"
+        style={{ background: "rgba(255,255,255,0.12)", color: "#fff" }}
+        aria-label="Close"
+      >
+        <X size={20} />
+      </button>
+      {error ? (
+        <div className="text-center px-6 max-w-xs">
+          <p className="text-sm mb-3" style={{ color: "#fff" }}>{error}</p>
+          <p className="text-[12px] mb-4" style={{ color: "rgba(255,255,255,0.7)" }}>Use "Upload photos" instead if the camera isn't available.</p>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+      ) : (
+        <>
+          {/* dvh/dvw, not vh/vw — same largest-possible-viewport problem
+             fixed in PhotoLightbox: on Android Chrome a plain vh can
+             render taller than what's actually visible, pushing the
+             shutter button below the fold. */}
+          <video ref={videoRef} playsInline muted className="max-w-[92dvw] max-h-[68dvh] rounded-lg" />
+          <button
+            onClick={handleCapture}
+            disabled={!ready}
+            className="mt-6 w-16 h-16 rounded-full flex items-center justify-center shrink-0"
+            style={{ background: "#fff", opacity: ready ? 1 : 0.4 }}
+            aria-label="Take photo"
+          >
+            <div className="w-[52px] h-[52px] rounded-full" style={{ border: `3px solid ${C.navy}` }} />
+          </button>
+        </>
+      )}
+    </div>,
+    document.body
+  );
+}
+
+// The real version of what AI_VIDEO_DEMOS only illustrates on the
+// dashboard — real photos, taken in front of the customer, actually
+// analyzed by Bedrock (see infra/lambda/survey-ai), with the result
+// landing as a normal reviewable checklist rather than being written
+// straight to the inventory.
+//
+// "Take photo" opens CameraCaptureModal (getUserMedia) and scans that
+// one photo immediately; "Upload photos" opens the OS file picker,
+// allows selecting up to MAX_SCAN_PHOTOS, and batches them into one
+// Bedrock call (useful for several angles of the same room). Both are
+// explicit buttons, not a device/viewport guess.
+function AiRoomScanner({ room, jobId, idToken, onItemsAccepted, onPhotoAdded }) {
+  const libraryInputRef = useRef(null);
+  const [showCamera, setShowCamera] = useState(false);
+  const [status, setStatus] = useState("idle"); // idle | picking | scanning | reviewing | error
+  const [photos, setPhotos] = useState([]); // [{file, previewUrl}] — library batch only
+  const [error, setError] = useState("");
+  const [detected, setDetected] = useState([]);
+  const [selected, setSelected] = useState({});
+  const [adding, setAdding] = useState(false);
+  const [scanCount, setScanCount] = useState(1); // for the "Analysing photo(s)…" label
+
+  const revokePreviews = (list) => list.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+
+  const scanFiles = async (files) => {
+    setScanCount(files.length);
+    setStatus("scanning");
+    setError("");
+    try {
+      const resized = await Promise.all(files.map((f) => resizeImageFile(f)));
+      const result = await api.analyzeSurveyPhoto(idToken, jobId, {
+        room,
+        photos: resized.map(({ base64, contentType }) => ({ photoBase64: base64, contentType })),
+      });
+      if (result.photoUrls?.length) onPhotoAdded(result.photoUrls);
+      // Resolve each item's photoIndices (0-based, from survey-ai) into the
+      // actual URLs that just got uploaded — this is what lets the
+      // items-by-photo toggle downstream group an item under the photo(s)
+      // it was actually detected in, not just "somewhere in this scan".
+      const items = (result.items || []).map((item) => ({
+        ...item,
+        photoUrls: (item.photoIndices || []).map((idx) => result.photoUrls?.[idx]).filter(Boolean),
+      }));
+      setDetected(items);
+      setSelected(Object.fromEntries(items.map((_, i) => [i, true])));
+      if (result.error) setError(result.error);
+      setStatus("reviewing");
+    } catch (err) {
+      setError(err.message);
+      setStatus("error");
+    }
+  };
+
+  // Only ever triggered by the library input now (camera capture goes
+  // through CameraCaptureModal directly) — always the batch/review path,
+  // even for a single file picked from the library.
+  const handleFilePicked = (e) => {
+    const chosen = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (chosen.length === 0) return;
+    setStatus("picking");
+    setPhotos((prev) => {
+      const remaining = MAX_SCAN_PHOTOS - prev.length;
+      const added = chosen.slice(0, Math.max(remaining, 0)).map((file) => ({ file, previewUrl: URL.createObjectURL(file) }));
+      return [...prev, ...added];
+    });
+  };
+
+  const handleCameraCapture = (file) => {
+    setShowCamera(false);
+    scanFiles([file]);
+  };
+
+  const removePhoto = (i) => {
+    setPhotos((prev) => {
+      revokePreviews(prev.filter((_, idx) => idx === i));
+      const next = prev.filter((_, idx) => idx !== i);
+      if (next.length === 0) setStatus("idle");
+      return next;
+    });
+  };
+
+  const resetPicker = () => {
+    revokePreviews(photos);
+    setPhotos([]);
+    setStatus("idle");
+  };
+
+  const handleScan = () => {
+    const files = photos.map((p) => p.file);
+    revokePreviews(photos);
+    setPhotos([]);
+    scanFiles(files);
+  };
+
+  const selectedCount = detected.filter((_, i) => selected[i]).length;
+
+  const handleAdd = async () => {
+    setAdding(true);
+    try {
+      await onItemsAccepted(detected.filter((_, i) => selected[i]));
+      setStatus("idle");
+      setDetected([]);
+      setSelected({});
+      setError("");
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 pt-3" style={{ borderTop: `1px solid ${C.border}` }}>
+      <input ref={libraryInputRef} type="file" accept="image/*" multiple onChange={handleFilePicked} className="hidden" />
+      {status === "idle" && (
+        <div className="flex items-center gap-4">
+          <button onClick={() => setShowCamera(true)} className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: C.teal }}>
+            <Camera size={12} /> Take photo
+          </button>
+          <button onClick={() => libraryInputRef.current?.click()} className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: C.navySoft }}>
+            <Sparkles size={12} /> Upload photos
+          </button>
+        </div>
+      )}
+      {showCamera && <CameraCaptureModal onCapture={handleCameraCapture} onClose={() => setShowCamera(false)} />}
+      {status === "picking" && (
+        <div>
+          <div className="flex items-center gap-2 flex-wrap mb-2">
+            {photos.map((p, i) => (
+              <div key={p.previewUrl} className="relative w-14 h-14 rounded-md overflow-hidden shrink-0" style={{ border: `1px solid ${C.border}` }}>
+                <img src={p.previewUrl} alt="" className="w-full h-full object-cover" />
+                <button
+                  onClick={() => removePhoto(i)}
+                  className="absolute top-0 right-0 w-4 h-4 flex items-center justify-center rounded-bl"
+                  style={{ background: "rgba(23,27,35,0.65)", color: "#fff" }}
+                  aria-label="Remove photo"
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
+            {photos.length < MAX_SCAN_PHOTOS && (
+              <button
+                onClick={() => libraryInputRef.current?.click()}
+                className="w-14 h-14 rounded-md flex items-center justify-center shrink-0"
+                style={{ border: `1px dashed ${C.borderStrong}`, color: C.inkFaint }}
+                aria-label="Add more photos"
+              >
+                <Plus size={16} />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <Button variant="amber" onClick={handleScan}>
+              Scan {photos.length} photo{photos.length === 1 ? "" : "s"}
+            </Button>
+            <button onClick={resetPicker} className="text-[12px]" style={{ color: C.inkFaint }}>Clear</button>
+          </div>
+          <p className="text-[11px] mt-1.5" style={{ color: C.inkFaint }}>
+            Up to {MAX_SCAN_PHOTOS} photos of the same room from different angles — analysed together in one pass.
+          </p>
+        </div>
+      )}
+      {status === "scanning" && (
+        <div className="flex items-center gap-2 text-[12px]" style={{ color: C.inkMuted }}>
+          <span className="w-3 h-3 rounded-full border-2 inline-block animate-spin" style={{ borderColor: C.teal, borderTopColor: "transparent" }} />
+          {scanCount === 1 ? "Analysing photo…" : "Analysing photos…"}
+        </div>
+      )}
+      {status === "reviewing" && (
+        <div className="p-3 rounded-lg" style={{ background: C.tealSoft }}>
+          <div className="flex items-center gap-1.5 mb-2 text-[11px] font-mono font-semibold tracking-wide" style={{ color: C.teal }}>
+            <Sparkles size={12} /> AI DETECTED {detected.length} ITEM{detected.length === 1 ? "" : "S"} — REVIEW BEFORE ADDING
+          </div>
+          {error && <p className="text-[12px] mb-2" style={{ color: C.rust }}>{error}</p>}
+          {detected.length === 0 ? (
+            <p className="text-[12px] mb-2" style={{ color: C.inkMuted }}>No items detected — the photo's still been saved, add items by hand below.</p>
+          ) : (
+            <div className="space-y-1 mb-3">
+              {detected.map((item, i) => (
+                <label key={i} className="flex items-center justify-between gap-2 py-1 cursor-pointer">
+                  <span className="flex items-center gap-2 text-[12.5px] min-w-0" style={{ color: selected[i] ? C.ink : C.inkFaint }}>
+                    <input type="checkbox" checked={!!selected[i]} onChange={() => setSelected((s) => ({ ...s, [i]: !s[i] }))} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{item.name}{item.qty > 1 ? ` ×${item.qty}` : ""}</span>
+                  </span>
+                  <span className="text-[11px] font-mono shrink-0" style={{ color: C.inkFaint }}>{(item.cuft * item.qty).toLocaleString()} ft³</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            {detected.length > 0 && (
+              <Button variant="amber" onClick={handleAdd} disabled={adding || selectedCount === 0}>
+                {adding ? "Adding…" : `Add ${selectedCount} item${selectedCount === 1 ? "" : "s"}`}
+              </Button>
+            )}
+            <Button variant="ghost" onClick={() => { setStatus("idle"); setDetected([]); setError(""); }}>
+              {detected.length === 0 ? "Dismiss" : "Discard"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {status === "error" && (
+        <div className="text-[12px]" style={{ color: C.rust }}>
+          {error}
+          <button onClick={() => setStatus("idle")} className="ml-2 font-semibold" style={{ color: C.navySoft }}>Try again</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SurveyView({ job, setScreen, onAddInventoryItem, onUpdateInventoryItem, onDeleteInventoryItem, onUpdateJobField, onAddJobPhotos, idToken }) {
   const [addingRoom, setAddingRoom] = useState(false);
   const [newRoomName, setNewRoomName] = useState("");
   const [pendingRooms, setPendingRooms] = useState([]);
   const [addingItemRoom, setAddingItemRoom] = useState(null);
   const [notes, setNotes] = useState(job.notes || "");
   const [savingNotes, setSavingNotes] = useState(false);
+  const [groupByPhoto, setGroupByPhoto] = useState(false);
 
   const inventory = job.inventory || [];
-  const roomNames = [...new Set([...pendingRooms, ...inventory.map((i) => i.room)])];
+  // Also pulls rooms from job.photos, not just inventory — a scan that
+  // finds zero items (or whose items haven't been accepted yet) still
+  // took a real photo worth keeping, and the room it belongs to needs a
+  // card to show that photo in even before anything's in the inventory.
+  const roomNames = [...new Set([...pendingRooms, ...inventory.map((i) => i.room), ...(job.photos || []).map((p) => p.room)])];
   const total = inventory.reduce((sum, i) => sum + i.cubic_ft * i.qty, 0);
 
   const handleAddRoom = (e) => {
@@ -2102,6 +3019,17 @@ function SurveyView({ job, setScreen, onAddInventoryItem, onUpdateInventoryItem,
     setAddingItemRoom(null);
   };
 
+  // AiRoomScanner hands back {name,qty,cuft,packing_category,photoUrls}
+  // objects — added one at a time through the exact same onAddInventoryItem
+  // every other item in this screen goes through (photoUrls just tags
+  // which photo(s) it came from), so an AI-detected row and a hand-typed
+  // one are identical once they land in the inventory.
+  const handleAiItemsAccepted = async (room, items) => {
+    for (const item of items) {
+      await onAddInventoryItem(room, item.name, item.qty, item.cuft, item.packing_category, null, item.photoUrls);
+    }
+  };
+
   const handleNotesBlur = () => {
     if (notes === (job.notes || "")) return;
     setSavingNotes(true);
@@ -2111,8 +3039,11 @@ function SurveyView({ job, setScreen, onAddInventoryItem, onUpdateInventoryItem,
   return (
     <div className="grid grid-cols-[1.6fr_1fr] gap-6">
       <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-display text-lg font-bold" style={{ color: C.ink }}>Inventory</h2>
+        <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
+          <div className="flex items-center gap-3">
+            <h2 className="font-display text-lg font-bold" style={{ color: C.ink }}>Inventory</h2>
+            <ItemsByPhotoToggle groupByPhoto={groupByPhoto} onChange={setGroupByPhoto} />
+          </div>
           {addingRoom ? (
             <form onSubmit={handleAddRoom} className="flex items-center gap-2">
               <input
@@ -2141,19 +3072,20 @@ function SurveyView({ job, setScreen, onAddInventoryItem, onUpdateInventoryItem,
           {roomNames.map((room) => {
             const items = inventory.filter((i) => i.room === room);
             const roomTotal = items.reduce((sum, i) => sum + i.cubic_ft * i.qty, 0);
+            const roomPhotos = (job.photos || []).filter((p) => p.room === room);
             return (
               <Card key={room} className="p-4">
                 <div className="flex items-center justify-between mb-3">
                   <div className="font-semibold text-sm" style={{ color: C.ink }}>{room}</div>
                   {roomTotal > 0 && <div className="font-mono text-[12px]" style={{ color: C.inkMuted }}>{roomTotal} cu ft</div>}
                 </div>
-                {items.length > 0 && (
-                  <div className="space-y-1">
-                    {items.map((it) => (
-                      <InventoryItemRow key={it.id} item={it} onUpdate={onUpdateInventoryItem} onDelete={onDeleteInventoryItem} />
-                    ))}
-                  </div>
-                )}
+                <RoomItemsList
+                  items={items}
+                  roomPhotos={roomPhotos}
+                  groupByPhoto={groupByPhoto}
+                  onUpdate={onUpdateInventoryItem}
+                  onDelete={onDeleteInventoryItem}
+                />
                 {addingItemRoom === room ? (
                   <AddItemForm onAdd={(name, qty, cuft, packingCategory) => handleAddItem(room, name, qty, cuft, packingCategory)} onCancel={() => setAddingItemRoom(null)} />
                 ) : (
@@ -2165,6 +3097,17 @@ function SurveyView({ job, setScreen, onAddInventoryItem, onUpdateInventoryItem,
                     <Plus size={12} /> Add item to {room.toLowerCase()}
                   </button>
                 )}
+                {/* Grouped-by-photo mode already shows each photo inline
+                   next to the items it produced — this flat strip would
+                   just repeat them a second time. */}
+                {!groupByPhoto && <RoomPhotoStrip photos={roomPhotos} />}
+                <AiRoomScanner
+                  room={room}
+                  jobId={job.id}
+                  idToken={idToken}
+                  onItemsAccepted={(items) => handleAiItemsAccepted(room, items)}
+                  onPhotoAdded={(urls) => onAddJobPhotos(room, urls)}
+                />
               </Card>
             );
           })}
@@ -2647,7 +3590,7 @@ function JobCommunications({ job, client, idToken, currentUserEmail }) {
   );
 }
 
-function JobShell({ client, job, screen, setScreen, onAddInventoryItem, onUpdateInventoryItem, onDeleteInventoryItem, onUpdateJobField, onSaveQuote, onRecordQuoteDecision, idToken, currentUserEmail }) {
+function JobShell({ client, job, screen, setScreen, onAddInventoryItem, onUpdateInventoryItem, onDeleteInventoryItem, onUpdateJobField, onAddJobPhotos, onSaveQuote, onRecordQuoteDecision, idToken, currentUserEmail }) {
   const screens = { survey: SurveyView, quote: QuoteView, schedule: ScheduleView, tracker: JobTrackerView, invoice: InvoiceView, comms: JobCommunications };
   const Screen = screens[screen];
   return (
@@ -2681,9 +3624,474 @@ function JobShell({ client, job, screen, setScreen, onAddInventoryItem, onUpdate
         onUpdateInventoryItem={onUpdateInventoryItem}
         onDeleteInventoryItem={onDeleteInventoryItem}
         onUpdateJobField={onUpdateJobField}
+        onAddJobPhotos={onAddJobPhotos}
         onSaveQuote={onSaveQuote}
         onRecordQuoteDecision={onRecordQuoteDecision}
       />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------
+   SURVEYOR MODE
+   A separate, deliberately narrow flow for the "surveyor" role — capture
+   a client + start a survey in one step, then work room-by-room with the
+   AI scanner, without any of the CRM chrome (financials, quote/schedule
+   screens, other clients) a surveyor doesn't need and shouldn't see.
+   Built mobile-first since this runs on a phone/tablet in a customer's
+   home, unlike the rest of the app (JobShell etc.) which assumes a
+   desktop office screen.
+---------------------------------------------------------------- */
+// One calendar day's label, from an ISO-ish timestamp — used both as the
+// section header text when grouping by date and as the key jobs are
+// bucketed under, so a job with no updatedAt at all still lands somewhere
+// visible instead of silently vanishing from a date-grouped view.
+function dayLabel(iso) {
+  if (!iso) return "No activity date";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "No activity date";
+  return d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
+function SurveyorHomeView({ clients, onOpenSurvey, onNewSurvey }) {
+  const [query, setQuery] = useState("");
+  const [sortBy, setSortBy] = useState("recent"); // "recent" | "name" | "date"
+
+  const jobs = useMemo(
+    () =>
+      clients.flatMap((c) =>
+        c.jobs.map((j) => ({ ...j, clientId: c.id, clientName: c.name, clientAddress: c.billingAddress || "" }))
+      ),
+    [clients]
+  );
+
+  // Name and the address entered when the survey was started (see
+  // createSurveyorSurvey — it's stored as the client's billing address),
+  // not the job id — Adam knows a survey by who and where, not by JL-####.
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return jobs;
+    return jobs.filter(
+      (j) => j.clientName.toLowerCase().includes(q) || j.clientAddress.toLowerCase().includes(q)
+    );
+  }, [jobs, query]);
+
+  const sorted = useMemo(() => {
+    const arr = [...filtered];
+    if (sortBy === "name") {
+      arr.sort((a, b) => a.clientName.localeCompare(b.clientName));
+    } else {
+      // "recent" and "date" share the same underlying order — most
+      // recently touched first — "date" just additionally buckets that
+      // same order into day sections so a growing list stays scannable.
+      arr.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+    }
+    return arr;
+  }, [filtered, sortBy]);
+
+  // Grouped by the day the survey was last touched (updatedAt) rather than
+  // job_date/date — surveyor-created surveys never get a scheduled job
+  // date (see createSurveyorSurvey), so grouping on that would dump nearly
+  // everything into one "no date" bucket. updatedAt is the one timestamp
+  // every job reliably has, and for a survey that's usually the day it was
+  // actually done anyway.
+  const dateGroups = useMemo(() => {
+    if (sortBy !== "date") return null;
+    const map = new Map();
+    for (const j of sorted) {
+      const key = dayLabel(j.updatedAt);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(j);
+    }
+    return [...map.entries()];
+  }, [sorted, sortBy]);
+
+  const scrollToDate = (label) => {
+    document.getElementById(`survey-date-${label}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto">
+      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+        <div>
+          <h1 className="font-display text-2xl font-bold" style={{ color: C.ink }}>Surveys</h1>
+          <p className="text-sm mt-1" style={{ color: C.inkMuted }}>
+            {filtered.length === jobs.length
+              ? `${jobs.length} survey${jobs.length === 1 ? "" : "s"} in the system`
+              : `${filtered.length} of ${jobs.length} surveys`}
+          </p>
+        </div>
+        <Button variant="amber" icon={Camera} onClick={onNewSurvey}>New survey</Button>
+      </div>
+
+      {jobs.length > 0 && (
+        <>
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg mb-3" style={{ background: C.surface, border: `1px solid ${C.border}` }}>
+            <Search size={15} style={{ color: C.inkFaint }} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name or address…"
+              className="text-sm outline-none w-full bg-transparent"
+              style={{ color: C.ink }}
+            />
+          </div>
+
+          <div className="flex items-center gap-2 mb-4 flex-wrap">
+            <div className="inline-flex rounded-lg p-0.5" style={{ background: C.surfaceSunk }}>
+              {[
+                { value: "recent", label: "Recent" },
+                { value: "name", label: "Name" },
+                { value: "date", label: "By date" },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  onClick={() => setSortBy(opt.value)}
+                  className="px-2.5 py-1 rounded-md text-[12px] font-semibold"
+                  style={{
+                    background: sortBy === opt.value ? C.surface : "transparent",
+                    color: sortBy === opt.value ? C.ink : C.inkFaint,
+                    boxShadow: sortBy === opt.value ? "0 1px 2px rgba(23,27,35,0.08)" : "none",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Jump chips — only meaningful once the list is actually
+               grouped into days below; lets Adam hop straight to a day
+               instead of scrolling a growing list to find it. */}
+            {dateGroups && dateGroups.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto" style={{ WebkitOverflowScrolling: "touch" }}>
+                {dateGroups.map(([label]) => (
+                  <button
+                    key={label}
+                    onClick={() => scrollToDate(label)}
+                    className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-mono font-semibold whitespace-nowrap"
+                    style={{ background: C.navyFaint, color: C.navySoft }}
+                  >
+                    {label === "No activity date" ? "No date" : label.split(" ").slice(0, 3).join(" ")}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {jobs.length === 0 ? (
+        <Card className="p-8 text-center">
+          <p className="text-sm" style={{ color: C.inkFaint }}>No surveys yet — start your first one.</p>
+        </Card>
+      ) : filtered.length === 0 ? (
+        <Card className="p-8 text-center">
+          <p className="text-sm" style={{ color: C.inkFaint }}>No surveys match "{query}".</p>
+        </Card>
+      ) : dateGroups ? (
+        <div className="space-y-5">
+          {dateGroups.map(([label, groupJobs]) => (
+            <div key={label} id={`survey-date-${label}`}>
+              <div className="text-[11px] font-mono font-semibold tracking-wide mb-2" style={{ color: C.inkFaint }}>
+                {label.toUpperCase()} · {groupJobs.length}
+              </div>
+              <div className="space-y-2">
+                {groupJobs.map((j) => (
+                  <SurveyListCard key={j.id} job={j} onClick={() => onOpenSurvey(j.clientId, j.id)} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {sorted.map((j) => (
+            <SurveyListCard key={j.id} job={j} onClick={() => onOpenSurvey(j.clientId, j.id)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SurveyListCard({ job: j, onClick }) {
+  return (
+    <Card className="p-4 flex items-center justify-between gap-3" onClick={onClick}>
+      <div className="min-w-0">
+        <div className="font-semibold text-sm truncate" style={{ color: C.ink }}>{j.clientName}</div>
+        <div className="text-[12px] mt-0.5 flex items-center gap-2 flex-wrap" style={{ color: C.inkFaint }}>
+          <span className="font-mono">{j.id}</span>
+          {j.clientAddress && <span className="truncate">{j.clientAddress}</span>}
+        </div>
+      </div>
+      <div className="flex items-center gap-3 shrink-0">
+        <StageBadge stage={j.stage} size="sm" />
+        <ChevronRight size={16} style={{ color: C.inkFaint }} />
+      </div>
+    </Card>
+  );
+}
+
+function SurveyorNewClientView({ onCancel, onCreate }) {
+  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "" });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim() || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onCreate(form);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="max-w-md mx-auto">
+      <h1 className="font-display text-2xl font-bold mb-1" style={{ color: C.ink }}>New survey</h1>
+      <p className="text-sm mb-6" style={{ color: C.inkMuted }}>
+        Basic details to get started — anything else can be filled in back at the office.
+      </p>
+      {error && (
+        <div className="mb-4 px-3 py-2.5 rounded-lg text-[13px] flex items-center gap-2" style={{ background: C.rustSoft, color: C.rust }}>
+          <AlertTriangle size={14} /> {error}
+        </div>
+      )}
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="CLIENT NAME" value={form.name} onChange={set("name")} placeholder="Jane Smith" icon={User} />
+        <Field label="PHONE" value={form.phone} onChange={set("phone")} placeholder="07…" icon={Phone} />
+        <Field label="EMAIL" value={form.email} onChange={set("email")} placeholder="jane@example.com" icon={Mail} />
+        <Field label="ADDRESS BEING SURVEYED" value={form.address} onChange={set("address")} placeholder="12 Example Street, Town, Postcode" icon={MapPin} />
+        <div className="flex items-center gap-3 pt-2">
+          <Button variant="amber" disabled={!form.name.trim() || saving}>{saving ? "Starting…" : "Start survey"}</Button>
+          <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// Room-by-room survey editor. Every room's panel stays mounted at once
+// (just hidden with display:none for whichever isn't the active tab)
+// rather than the more typical unmount-on-switch tab pattern — an
+// AiRoomScanner mid-scan for one room must keep running to completion
+// even if the surveyor switches to another room or adds a new one while
+// waiting, instead of having its result silently dropped.
+function SurveyorSurveyView({ client, job, idToken, onAddInventoryItem, onUpdateInventoryItem, onDeleteInventoryItem, onAddJobPhotos, onFinish }) {
+  const inventory = job.inventory || [];
+  const [pendingRooms, setPendingRooms] = useState([]);
+  const [activeRoom, setActiveRoom] = useState(null);
+  const [addingRoom, setAddingRoom] = useState(false);
+  const [newRoomName, setNewRoomName] = useState("");
+  const [addingItemRoom, setAddingItemRoom] = useState(null);
+  const [groupByPhoto, setGroupByPhoto] = useState(false);
+  const [copyMode, setCopyMode] = useState(false);
+  const legacyPhotoLightbox = usePhotoLightbox();
+  const copiedToMoveman = inventory.filter((i) => i.copied_to_moveman);
+
+  // Also pulls rooms from job.photos, not just inventory — see the same
+  // comment in SurveyView.
+  const roomNames = [...new Set([...pendingRooms, ...inventory.map((i) => i.room), ...(job.photos || []).map((p) => p.room)])];
+  // Derived rather than synced via effect: falls back to the first room
+  // whenever the explicitly-selected one doesn't (yet, or any more) exist
+  // — covers both "just created the very first room" and "resumed a
+  // survey that already has rooms" without a mount-order race.
+  const activeRoomResolved = activeRoom && roomNames.includes(activeRoom) ? activeRoom : roomNames[0] || null;
+  const total = inventory.reduce((sum, i) => sum + i.cubic_ft * i.qty, 0);
+
+  const handleAddRoom = (e) => {
+    e.preventDefault();
+    const name = newRoomName.trim();
+    if (!name || roomNames.includes(name)) return;
+    setPendingRooms((r) => [...r, name]);
+    setActiveRoom(name);
+    setNewRoomName("");
+    setAddingRoom(false);
+  };
+
+  const handleAddItem = async (room, itemName, qty, cuft, packingCategory) => {
+    await onAddInventoryItem(room, itemName, qty, cuft, packingCategory);
+    setAddingItemRoom(null);
+  };
+
+  // Same shape AiRoomScanner hands every caller — added one at a time
+  // through the normal onAddInventoryItem, so an AI-detected row and a
+  // hand-typed one are identical once they land in the inventory.
+  const handleAiItemsAccepted = async (room, items) => {
+    for (const item of items) {
+      await onAddInventoryItem(room, item.name, item.qty, item.cuft, item.packing_category, null, item.photoUrls);
+    }
+  };
+
+  return (
+    <div className="pb-10 md:flex md:gap-6 md:items-start md:max-w-4xl md:mx-auto">
+    <div className="max-w-2xl mx-auto md:mx-0 md:flex-1 md:min-w-0">
+      <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
+        <div className="min-w-0">
+          <div className="text-[11px] font-mono font-semibold tracking-wide" style={{ color: C.inkFaint }}>SURVEY — {job.id}</div>
+          <h1 className="font-display text-xl font-bold truncate" style={{ color: C.ink }}>{client.name}</h1>
+          {client.billingAddress && <div className="text-[13px] mt-0.5" style={{ color: C.inkMuted }}>{client.billingAddress}</div>}
+        </div>
+        <div className="text-right shrink-0">
+          <div className="text-[11px] font-mono font-semibold tracking-wide" style={{ color: C.inkFaint }}>VOLUME</div>
+          <div className="font-display text-2xl font-bold" style={{ color: C.navy }}>
+            {total.toLocaleString()} <span className="text-sm font-normal" style={{ color: C.inkMuted }}>cu ft</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Photos attached before rooms had photos of their own (job.photoUrls
+         — see normalizeJob) have no room to show up under below. Surfaced
+         here instead of silently dropped, since this screen never showed
+         photos at all before job_photos existed — losing sight of them
+         entirely would be worse than an unsorted pile up top. */}
+      {job.photoUrls && job.photoUrls.length > 0 && (
+        <Card className="p-4 mb-4">
+          <div className="text-[11px] font-mono font-semibold tracking-wide mb-2" style={{ color: C.inkFaint }}>
+            OTHER PHOTOS ON THIS JOB
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {job.photoUrls.map((url, i) => (
+              <button
+                key={url}
+                onClick={() => legacyPhotoLightbox.open(i)}
+                className="w-14 h-14 rounded-md overflow-hidden block shrink-0"
+                style={{ background: C.navyFaint, border: `1px solid ${C.border}` }}
+                title="Open photo"
+              >
+                <img src={url} alt="" className="w-full h-full object-cover" />
+              </button>
+            ))}
+          </div>
+          {legacyPhotoLightbox.index !== null && (
+            <PhotoLightbox
+              urls={job.photoUrls}
+              index={legacyPhotoLightbox.index}
+              onClose={legacyPhotoLightbox.close}
+              onNavigate={legacyPhotoLightbox.navigate}
+            />
+          )}
+        </Card>
+      )}
+
+      {/* Room tabs — horizontally scrollable so this stays usable at
+         phone width with many rooms, touch-sized targets throughout. */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 mb-4 -mx-1 px-1" style={{ WebkitOverflowScrolling: "touch" }}>
+        {roomNames.map((room) => {
+          const roomTotal = inventory.filter((i) => i.room === room).reduce((sum, i) => sum + i.cubic_ft * i.qty, 0);
+          const isActive = room === activeRoomResolved;
+          return (
+            <button
+              key={room}
+              onClick={() => setActiveRoom(room)}
+              className="shrink-0 rounded-full px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap"
+              style={{
+                background: isActive ? C.navy : C.surface,
+                color: isActive ? "#fff" : C.ink,
+                border: `1px solid ${isActive ? C.navy : C.border}`,
+              }}
+            >
+              {room}
+              {roomTotal > 0 ? ` · ${roomTotal.toLocaleString()}ft³` : ""}
+            </button>
+          );
+        })}
+        {addingRoom ? (
+          <form onSubmit={handleAddRoom} className="flex items-center gap-1.5 shrink-0">
+            <input
+              autoFocus
+              value={newRoomName}
+              onChange={(e) => setNewRoomName(e.target.value)}
+              onBlur={() => { if (!newRoomName.trim()) setAddingRoom(false); }}
+              placeholder="Room name"
+              className="text-[13px] rounded-full px-3.5 py-2.5 outline-none"
+              style={{ border: `1px solid ${C.border}`, color: C.ink, width: 130 }}
+            />
+            <button type="submit" className="text-[12px] font-semibold shrink-0 px-1" style={{ color: C.navy }}>Add</button>
+          </form>
+        ) : (
+          <button
+            onClick={() => setAddingRoom(true)}
+            className="shrink-0 flex items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap"
+            style={{ border: `1px dashed ${C.borderStrong}`, color: C.navySoft }}
+          >
+            <Plus size={14} /> Add room
+          </button>
+        )}
+      </div>
+
+      {roomNames.length === 0 && (
+        <Card className="p-8 text-center">
+          <p className="text-sm" style={{ color: C.inkFaint }}>Add a room above to start the survey.</p>
+        </Card>
+      )}
+
+      {roomNames.length > 0 && (
+        <div className="mb-3 flex items-center gap-2 flex-wrap">
+          <ItemsByPhotoToggle groupByPhoto={groupByPhoto} onChange={setGroupByPhoto} />
+          <MoveManModeToggle copyMode={copyMode} onChange={setCopyMode} copiedCount={copiedToMoveman.length} />
+        </div>
+      )}
+
+      {roomNames.map((room) => {
+        const items = inventory.filter((i) => i.room === room);
+        const roomPhotos = (job.photos || []).filter((p) => p.room === room);
+        return (
+          <div key={room} style={{ display: room === activeRoomResolved ? "block" : "none" }}>
+            <Card className="p-4 mb-4">
+              {items.length > 0 ? (
+                <div className="mb-1">
+                  <RoomItemsList
+                    items={items}
+                    roomPhotos={roomPhotos}
+                    groupByPhoto={groupByPhoto}
+                    onUpdate={onUpdateInventoryItem}
+                    onDelete={onDeleteInventoryItem}
+                    copyMode={copyMode}
+                  />
+                </div>
+              ) : (
+                <p className="text-[13px] mb-1" style={{ color: C.inkFaint }}>No items yet — scan the room or add one by hand.</p>
+              )}
+              {addingItemRoom === room ? (
+                <AddItemForm onAdd={(name, qty, cuft, packingCategory) => handleAddItem(room, name, qty, cuft, packingCategory)} onCancel={() => setAddingItemRoom(null)} />
+              ) : (
+                <button
+                  onClick={() => setAddingItemRoom(room)}
+                  className="flex items-center gap-1 text-[12px] font-semibold mt-3"
+                  style={{ color: C.navySoft }}
+                >
+                  <Plus size={12} /> Add item by hand
+                </button>
+              )}
+              {!groupByPhoto && <RoomPhotoStrip photos={roomPhotos} />}
+              <AiRoomScanner
+                room={room}
+                jobId={job.id}
+                idToken={idToken}
+                onItemsAccepted={(accepted) => handleAiItemsAccepted(room, accepted)}
+                onPhotoAdded={(urls) => onAddJobPhotos(room, urls)}
+              />
+            </Card>
+          </div>
+        );
+      })}
+
+      <Button variant="amber" onClick={onFinish}>Finish survey</Button>
+    </div>
+    {copyMode && (
+      <MoveManPanel
+        items={copiedToMoveman}
+        onDrop={(itemId) => onUpdateInventoryItem(itemId, { copiedToMoveman: true })}
+        onRemove={(itemId) => onUpdateInventoryItem(itemId, { copiedToMoveman: false })}
+      />
+    )}
     </div>
   );
 }
@@ -3293,7 +4701,7 @@ function CalendarView({ clients, onAssignJobDate, onOpenJob, cursor, onCursorCha
    group) — the sidebar/routing gate is just so non-admins never see a
    dead end, not the actual security boundary.
 ---------------------------------------------------------------- */
-const OFFICE_ROLES = ["standard", "supervisor", "admin"];
+const OFFICE_ROLES = ["standard", "supervisor", "admin", "surveyor"];
 
 function UserStatusBadge({ status }) {
   const styles = {
@@ -3537,7 +4945,13 @@ function normalizeJob(j) {
     notes: j.notes ?? "",
     events: j.events,
     quoteHistory: j.quoteHistory ?? j.quote_history,
+    // photoUrls: legacy flat list (leads, anything attached before rooms
+    // had photos of their own) — left as-is, still shown where it already
+    // was. photos: room-tagged, written going forward by AiRoomScanner via
+    // POST /jobs/{jobId}/photos (job_photos table) — this is what lets a
+    // room's card show only the photos actually taken of that room.
     photoUrls: j.photo_urls ?? j.photoUrls ?? [],
+    photos: j.photos ?? [],
     inventory: (j.inventory || []).map((i) => ({ ...i, qty: Number(i.qty), cubic_ft: Number(i.cubic_ft) })),
   };
 }
@@ -3588,6 +5002,15 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
+  // Keyed on the email, not the authUser object — the background token
+  // refresh above hands back a new authUser object every 5 minutes even
+  // when nothing about the signed-in user actually changed, and this
+  // fetch returns lightweight job rows with no inventory/photos (see
+  // listClients in data-api). Re-running on every refresh raced against
+  // the single-job detail fetch below: whichever finished last won, and
+  // since this is the bigger query (every client's every job) it usually
+  // finished after — silently wiping the inventory/photos a currently
+  // open survey had just loaded until the next navigation reloaded them.
   useEffect(() => {
     if (!authUser) return;
     setLoadingClients(true);
@@ -3597,18 +5020,54 @@ export default function App() {
       .then((rows) => setClients(rows.map(normalizeClient)))
       .catch((err) => setApiError(err.message))
       .finally(() => setLoadingClients(false));
-  }, [authUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser?.email]);
 
   const client = useMemo(() => clients.find((c) => c.id === route.clientId), [clients, route.clientId]);
   const job = useMemo(() => client?.jobs.find((j) => j.id === route.jobId), [client, route.jobId]);
+
+  const authGroups = authUser?.groups || [];
+  const isAdmin = authGroups.includes("admin");
+  // Exclusive: surveyor is meant as a standalone restricted role, not an
+  // add-on — someone deliberately granted both surveyor and a full staff
+  // role keeps full CRM access rather than losing it because of the
+  // narrower group.
+  const isSurveyorOnly =
+    authGroups.includes("surveyor") && !authGroups.some((g) => ["admin", "supervisor", "standard"].includes(g));
+  const SURVEYOR_VIEWS = ["surveyorHome", "surveyorNew", "surveyorSurvey"];
+
+  // Bidirectional on purpose, not just "surveyor -> surveyorHome": route
+  // state isn't cleared by sign-out, so signing out of a surveyor session
+  // and straight into a CRM one (or vice versa, e.g. shared/kiosk device)
+  // would otherwise leave the new session stranded on the previous
+  // session's screen — a surveyorHome/surveyorNew/surveyorSurvey view has
+  // no role check of its own at render time, the same as most other
+  // views here, so this is the one place that actually enforces it.
+  useEffect(() => {
+    if (!authUser) return;
+    const onSurveyorView = SURVEYOR_VIEWS.includes(route.view);
+    if (isSurveyorOnly && !onSurveyorView) {
+      setRoute({ view: "surveyorHome" });
+    } else if (!isSurveyorOnly && onSurveyorView) {
+      setRoute({ view: "dashboard" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser]);
 
   // listClients only returns lightweight job fields (see normalizeClient) —
   // inventory/events/quoteHistory only come back from a single-job fetch,
   // so opening a job's screens (Survey, Quote, Tracker) needs one on
   // arrival. Keyed on the job id, not the job object, so it doesn't refire
-  // just because local edits replace that job's object identity.
+  // just because local edits replace that job's object identity. Also
+  // fires for surveyorSurvey — same need to hydrate a resumed survey's
+  // inventory, just reached via a different view.
+  //
+  // Keyed on authUser?.email rather than authUser itself for the same
+  // reason as the listClients effect above — the background token refresh
+  // shouldn't cause an unnecessary refetch every 5 minutes just because it
+  // handed back a new authUser object.
   useEffect(() => {
-    if (!authUser || route.view !== "job" || !route.jobId) return;
+    if (!authUser || !route.jobId || (route.view !== "job" && route.view !== "surveyorSurvey")) return;
     api
       .getJob(authUser.idToken, route.jobId)
       .then((data) => {
@@ -3623,7 +5082,7 @@ export default function App() {
       })
       .catch((err) => setApiError(err.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authUser, route.view, route.jobId]);
+  }, [authUser?.email, route.view, route.jobId]);
 
   const screenForStage = (stage) => (stage <= 1 ? "survey" : stage === 2 || stage === 3 ? "quote" : stage === 4 ? "schedule" : stage === 5 ? "tracker" : "invoice");
 
@@ -3654,6 +5113,35 @@ export default function App() {
     } catch (err) {
       setApiError(err.message);
     }
+  };
+
+  // Surveyor-mode equivalent of createClient + createJob together — a
+  // surveyor standing in someone's living room just needs "who is this and
+  // where", not the CRM's separate Client/Job wizard steps. Defaults
+  // type to "Individual" and derives a job title, neither of which a
+  // surveyor should need to think about; office can correct either later.
+  const createSurveyorSurvey = async (form) => {
+    const name = form.name.trim();
+    const address = form.address.trim();
+    const createdClient = await api.createClient(authUser.idToken, {
+      type: "Individual",
+      name,
+      contact: name,
+      phone: form.phone.trim(),
+      email: form.email.trim(),
+      billingAddress: address,
+    });
+    const newClient = normalizeClient(createdClient);
+    const createdJob = await api.createJob(authUser.idToken, newClient.id, {
+      title: `${name} — Survey`,
+      from: address,
+      to: "",
+      date: null,
+      window: null,
+    });
+    const newJob = normalizeJob(createdJob);
+    setClients((cs) => [{ ...newClient, jobs: [newJob] }, ...cs]);
+    setRoute({ view: "surveyorSurvey", clientId: newClient.id, jobId: newJob.id });
   };
 
   // The backend turns this into a demotion, not a pure delete — it reopens
@@ -3816,7 +5304,20 @@ export default function App() {
     }
   };
 
-  const addInventoryItem = async (room, itemName, qty, cubicFt, packingCategory, notes) => {
+  // Deliberately not routed through patchJobInState — handleAiItemsAccepted
+  // (SurveyView/SurveyorSurveyView) calls this in a loop for every item a
+  // scan detects, awaiting each API call in turn. patchJobInState's
+  // `[...(job.inventory||[]), created]` would compute the new array from
+  // whatever `job` this specific closure of addInventoryItem captured at
+  // render time — the SAME stale snapshot for every iteration of that
+  // loop, since the closure doesn't change mid-loop just because state
+  // updated elsewhere. Each item after the first would then overwrite the
+  // one(s) before it in local state (still correctly saved server-side,
+  // just invisible on screen until a refetch). Building the new array
+  // inside setClients's updater instead reads the true latest state each
+  // time, since React always applies updater functions against current
+  // state regardless of which render created the closure.
+  const addInventoryItem = async (room, itemName, qty, cubicFt, packingCategory, notes, photoUrls) => {
     setApiError("");
     try {
       const created = await api.addInventoryItem(authUser.idToken, route.jobId, {
@@ -3826,8 +5327,37 @@ export default function App() {
         cubicFt,
         packingCategory,
         notes: notes || null,
+        photoUrls: photoUrls || [],
       });
-      patchJobInState(route.jobId, { inventory: [...(job.inventory || []), created] });
+      setClients((cs) =>
+        cs.map((c) =>
+          c.id !== route.clientId
+            ? c
+            : { ...c, jobs: c.jobs.map((j) => (j.id === route.jobId ? { ...j, inventory: [...(j.inventory || []), created] } : j)) }
+        )
+      );
+    } catch (err) {
+      setApiError(err.message);
+    }
+  };
+
+  // Room-tagged photos (job_photos), separate from the legacy flat
+  // job.photoUrls — see normalizeJob. Same functional-setClients pattern
+  // as addInventoryItem and for the same reason: a room can be scanned
+  // more than once, and each scan's photos need to add to whatever that
+  // room already has, not overwrite it based on a closure snapshot from
+  // before an earlier scan's own update landed.
+  const addJobPhotos = async (room, urls) => {
+    setApiError("");
+    try {
+      const created = await api.addJobPhotos(authUser.idToken, route.jobId, { room, urls });
+      setClients((cs) =>
+        cs.map((c) =>
+          c.id !== route.clientId
+            ? c
+            : { ...c, jobs: c.jobs.map((j) => (j.id === route.jobId ? { ...j, photos: [...(j.photos || []), ...created] } : j)) }
+        )
+      );
     } catch (err) {
       setApiError(err.message);
     }
@@ -3954,8 +5484,6 @@ export default function App() {
     }
   };
 
-  const isAdmin = (authUser?.groups || []).includes("admin");
-
   const crumbs = route.view === "admin"
     ? [{ label: "Admin" }, { label: "Users" }]
     : route.view === "enquiries"
@@ -3970,11 +5498,17 @@ export default function App() {
     ? [{ label: "Dashboard", to: { view: "dashboard" } }]
     : route.view === "job" && route.from === "schedule"
     ? [{ label: "Diary", to: { view: "schedule" } }]
+    : route.view === "surveyorHome"
+    ? [{ label: "Surveys" }]
+    : route.view === "surveyorNew"
+    ? [{ label: "Surveys", to: { view: "surveyorHome" } }, { label: "New survey" }]
+    : route.view === "surveyorSurvey"
+    ? [{ label: "Surveys", to: { view: "surveyorHome" } }, { label: client?.name || "Survey" }]
     : [{ label: "Clients", to: { view: "clients" } }];
   if (route.view === "newClient") crumbs.push({ label: "New client" });
-  if (client) crumbs.push({ label: client.name, to: { view: "client", clientId: client.id } });
+  if (client && !SURVEYOR_VIEWS.includes(route.view)) crumbs.push({ label: client.name, to: { view: "client", clientId: client.id } });
   if (route.view === "newJob") crumbs.push({ label: "New job" });
-  if (job) crumbs.push({ label: job.id });
+  if (job && !SURVEYOR_VIEWS.includes(route.view)) crumbs.push({ label: job.id });
 
   if (authUser === undefined) {
     return <div style={{ background: C.bg, minHeight: "100vh" }} />;
@@ -3985,25 +5519,26 @@ export default function App() {
   }
 
   return (
-    <div className="flex w-full" style={{ background: C.bg, minHeight: "100vh" }}>
+    <div className={`flex flex-col ${isSurveyorOnly ? "" : "md:flex-row"} w-full`} style={{ background: C.bg, minHeight: "100vh" }}>
       <Sidebar
         view={route.view}
         userEmail={authUser.email}
         isAdmin={isAdmin}
+        surveyorOnly={isSurveyorOnly}
         onNavigate={setRoute}
         onSignOut={() => { signOut(); setAuthUser(null); setClients([]); setRoute({ view: "dashboard" }); }}
       />
       <div className="flex-1 min-w-0">
-        <div className="px-8 py-4 flex items-center justify-between" style={{ borderBottom: `1px solid ${C.border}`, background: C.surface }}>
+        <div className="px-4 sm:px-8 py-4 flex items-center justify-between" style={{ borderBottom: `1px solid ${C.border}`, background: C.surface }}>
           <Breadcrumb crumbs={crumbs} onNavigate={setRoute} />
         </div>
         {apiError && (
-          <div className="px-8 py-2.5 text-[13px] flex items-center justify-between" style={{ background: C.rustSoft, color: C.rust }}>
+          <div className="px-4 sm:px-8 py-2.5 text-[13px] flex items-center justify-between" style={{ background: C.rustSoft, color: C.rust }}>
             <span className="flex items-center gap-2"><AlertTriangle size={14} /> {apiError}</span>
             <button onClick={() => setApiError("")} className="font-semibold">Dismiss</button>
           </div>
         )}
-        <div className="px-8 py-7 max-w-6xl">
+        <div className="px-4 sm:px-8 py-5 sm:py-7 max-w-6xl">
           {route.view === "dashboard" && (
             <DashboardView clients={clients} idToken={authUser.idToken} onOpenJob={(clientId, jobItem) => openJobDirect(clientId, jobItem, "dashboard")} onNavigate={setRoute} onApproveDraftReply={approveDraftReply} />
           )}
@@ -4046,6 +5581,7 @@ export default function App() {
               onUpdateInventoryItem={updateInventoryItem}
               onDeleteInventoryItem={deleteInventoryItem}
               onUpdateJobField={updateJobField}
+              onAddJobPhotos={addJobPhotos}
               onSaveQuote={saveQuote}
               onRecordQuoteDecision={recordQuoteDecision}
               idToken={authUser.idToken}
@@ -4063,6 +5599,28 @@ export default function App() {
               demo={AI_VIDEO_DEMOS.find((d) => d.id === route.demoId) || AI_VIDEO_DEMOS[0]}
               onBack={() => setRoute({ view: "dashboard" })}
               onApprove={createJobFromAiVideoSurvey}
+            />
+          )}
+          {route.view === "surveyorHome" && (
+            <SurveyorHomeView
+              clients={clients}
+              onOpenSurvey={(clientId, jobId) => setRoute({ view: "surveyorSurvey", clientId, jobId })}
+              onNewSurvey={() => setRoute({ view: "surveyorNew" })}
+            />
+          )}
+          {route.view === "surveyorNew" && (
+            <SurveyorNewClientView onCancel={() => setRoute({ view: "surveyorHome" })} onCreate={createSurveyorSurvey} />
+          )}
+          {route.view === "surveyorSurvey" && client && job && (
+            <SurveyorSurveyView
+              client={client}
+              job={job}
+              idToken={authUser.idToken}
+              onAddInventoryItem={addInventoryItem}
+              onUpdateInventoryItem={updateInventoryItem}
+              onDeleteInventoryItem={deleteInventoryItem}
+              onAddJobPhotos={addJobPhotos}
+              onFinish={() => setRoute({ view: "surveyorHome" })}
             />
           )}
         </div>

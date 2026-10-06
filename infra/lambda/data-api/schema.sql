@@ -97,6 +97,38 @@ create index if not exists job_inventory_items_job_id_idx on job_inventory_items
 -- packing materials" quote modifier (see QuoteView).
 alter table job_inventory_items add column if not exists packing_category text not null default 'none' check (packing_category in ('none', 'self_packed', 'fragile'));
 
+-- Manual checklist state for the surveyor's "Copy to MoveMan" workflow —
+-- there's no MoveMan API yet, so a surveyor copies each item's text by hand
+-- and drags it into the MoveManPanel once pasted. Lives on the item (not
+-- client-side state) so the checklist survives a refresh, a lost
+-- connection, or picking a survey back up the next day.
+alter table job_inventory_items add column if not exists copied_to_moveman boolean not null default false;
+
+-- Room-tagged survey photos — separate from jobs.photo_urls (still there,
+-- untouched, holding whatever was attached before this table existed:
+-- lead-sourced photos, anything added without a room in mind). This is
+-- what AiRoomScanner writes to going forward, since knowing "these 3
+-- photos are the kitchen" is the whole point of showing photos back next
+-- to the room they're actually of, not just a flat pile per job.
+create table if not exists job_photos (
+    id         uuid primary key default gen_random_uuid(),
+    job_id     text not null references jobs(id) on delete cascade,
+    room       text not null,
+    url        text not null,
+    created_at timestamptz not null default now()
+);
+
+create index if not exists job_photos_job_id_idx on job_photos (job_id);
+
+-- Which of a room's photos (job_photos.url values, denormalized — same
+-- style as jobs.photo_urls rather than a join table) actually show a
+-- given item, per Bedrock's own photo_indices on report_inventory
+-- (survey-ai/index.mjs). Empty for hand-typed items, which were never
+-- backed by a photo in the first place. Lets the Survey screen's
+-- items-by-photo toggle group each item under the photo(s) it came from
+-- instead of just a flat list.
+alter table job_inventory_items add column if not exists photo_urls text[] not null default '{}';
+
 -- One row per quote edit — immutable, matches the "keep history stored
 -- against the quote, and by whom" requirement in the architecture doc.
 create table if not exists quote_history (

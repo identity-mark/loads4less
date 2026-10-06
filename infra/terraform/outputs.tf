@@ -8,6 +8,29 @@ output "cloudfront_domain_name" {
   value       = "https://${aws_cloudfront_distribution.frontend.domain_name}"
 }
 
+output "office_app_domain_cert_validation" {
+  description = <<-EOT
+    Add EACH of these as a CNAME wherever identity-fabric.com's DNS is
+    managed today, before running a full `terraform apply` — ACM won't
+    issue the cert until it can resolve this. (Usually just one record.)
+  EOT
+  value = {
+    for dvo in aws_acm_certificate.office_app.domain_validation_options :
+    dvo.resource_record_name => dvo.resource_record_value
+  }
+}
+
+output "office_app_domain_cname_target" {
+  description = <<-EOT
+    Once the validation record above is live and the cert has issued, add
+    office_app_domain (see variables.tf) as a CNAME pointing at this
+    value (same DNS provider as above). Both records can safely be added
+    in the same sitting — this target doesn't change when the cert
+    validates.
+  EOT
+  value       = aws_cloudfront_distribution.frontend.domain_name
+}
+
 output "cloudfront_distribution_id" {
   description = "Needed for cache invalidation after each deploy."
   value       = aws_cloudfront_distribution.frontend.id

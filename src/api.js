@@ -54,6 +54,10 @@ export const api = {
     request(`/jobs/${jobId}/inventory/${itemId}`, { method: "DELETE", idToken }),
   addQuoteHistory: (idToken, jobId, body) =>
     request(`/jobs/${jobId}/quote-history`, { method: "POST", body, idToken }),
+  analyzeSurveyPhoto: (idToken, jobId, body) =>
+    request(`/jobs/${jobId}/survey-photos/analyze`, { method: "POST", body, idToken }),
+  addJobPhotos: (idToken, jobId, body) =>
+    request(`/jobs/${jobId}/photos`, { method: "POST", body, idToken }),
   createPortalInvite: (idToken, jobId) =>
     request(`/jobs/${jobId}/portal-invite`, { method: "POST", idToken }),
   sendPortalInviteNotify: (idToken, jobId, body) =>

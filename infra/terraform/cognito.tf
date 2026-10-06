@@ -101,6 +101,21 @@ resource "aws_cognito_user_group" "office_standard" {
   precedence   = 30
 }
 
+# Deliberately the lowest precedence / most restricted group — a field
+# surveyor's app experience (src/App.jsx SurveyorHomeView etc.) is gated to
+# this group alone, not layered on top of Standard, since the whole point
+# is that this role shouldn't see the rest of the client book or
+# financials at all. Enforcement today is frontend-only (same as every
+# other office role — see users-api's comment on OFFICE_ROLES); nothing in
+# data-api or users-api yet blocks a surveyor's token from calling a
+# non-survey route directly.
+resource "aws_cognito_user_group" "office_surveyor" {
+  name         = "surveyor"
+  user_pool_id = aws_cognito_user_pool.office.id
+  description  = "Field surveyors: create/continue in-person surveys only. No client book, quotes, or financials."
+  precedence   = 40
+}
+
 # ---------------------------------------------------------------------------
 # Removals Crew pool
 # ---------------------------------------------------------------------------

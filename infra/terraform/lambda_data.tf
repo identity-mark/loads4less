@@ -33,13 +33,6 @@ resource "aws_cloudwatch_log_group" "data_api_lambda" {
   retention_in_days = var.lambda_log_retention_days
 }
 
-# Read once at apply time so the password can be injected as a plain env
-# var — see database.tf PRODUCTION TODO #3 for why this Lambda doesn't
-# fetch it from Secrets Manager itself at runtime.
-data "aws_secretsmanager_secret_version" "db_master" {
-  secret_id = aws_db_instance.main.master_user_secret[0].secret_arn
-}
-
 resource "aws_lambda_function" "data_api" {
   function_name = "${var.project}-${var.environment}-data-api"
   role          = aws_iam_role.data_api_lambda.arn
@@ -65,8 +58,10 @@ resource "aws_lambda_function" "data_api" {
       DB_HOST               = aws_db_instance.main.address
       DB_PORT               = tostring(aws_db_instance.main.port)
       DB_NAME               = var.db_name
-      DB_USER               = var.db_master_username
-      DB_PASSWORD           = jsondecode(data.aws_secretsmanager_secret_version.db_master.secret_string).password
+      # No password: the Lambda authenticates with an IAM database auth
+      # token as this dedicated user (see iam.tf), so RDS's automatic
+      # master-password rotation can't affect it.
+      DB_USER               = "l4l_app"
       INTERNAL_EMAIL_SECRET = random_id.internal_email_secret.hex
     }
   }

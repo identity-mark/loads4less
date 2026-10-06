@@ -103,6 +103,7 @@ locals {
     "PATCH /jobs/{jobId}/inventory/{itemId}",
     "DELETE /jobs/{jobId}/inventory/{itemId}",
     "POST /jobs/{jobId}/quote-history",
+    "POST /jobs/{jobId}/photos",
     # Office-side view of enquiries the public site's form has captured
     # into `leads` (infra/db/schema.sql) — office-authenticated like
     # everything else in this list, unlike POST /public/enquiries itself.

@@ -1,6 +1,7 @@
-# CloudFront in front of the private S3 bucket. Uses the default
-# *.cloudfront.net certificate (free, no ACM/Route53 needed) — swap in a
-# custom domain + ACM cert in us-east-1 later once one exists.
+# CloudFront in front of the private S3 bucket. Fronted by a custom domain
+# (var.office_app_domain) with an ACM cert in us-east-1 — see
+# office_app_domain.tf for the cert/validation and outputs.tf for the DNS
+# records that need adding wherever that domain's DNS is managed.
 #
 # Security posture for now, in line with "secure but minimal cost":
 #  - S3 has zero public access; only this distribution (via OAC) can read it.
@@ -26,6 +27,7 @@ resource "aws_cloudfront_distribution" "frontend" {
   default_root_object = "index.html"
   price_class         = var.cloudfront_price_class
   comment             = "${var.project} ${var.environment} office app"
+  aliases             = [var.office_app_domain]
 
   origin {
     domain_name              = aws_s3_bucket.frontend.bucket_regional_domain_name
@@ -65,7 +67,9 @@ resource "aws_cloudfront_distribution" "frontend" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    acm_certificate_arn      = aws_acm_certificate_validation.office_app.certificate_arn
+    ssl_support_method       = "sni-only"
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 }
 

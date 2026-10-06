@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Clients/Jobs CRUD Lambda, VPC-attached, talking directly to standard RDS PostgreSQL.",
   "dependencies": {
+    "@aws-sdk/rds-signer": "^3.1146.0",
     "pg": "^8.13.0"
   }
 }
